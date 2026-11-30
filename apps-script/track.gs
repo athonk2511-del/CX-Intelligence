@@ -1,4 +1,4 @@
-/* VERSI: LIVE11 (2026-12-01) */
+/* VERSI: LIVE12 (2026-12-01) */
 /* CX Intelligence — technician positions from the GX One tracker for the IDS, instead of Traccar.
  *
  * Add this file to the proxy project (+ → Script, name it "track"). It uses gxWoCall_ and GX_WO_TOKEN of wo.gs.
@@ -257,10 +257,10 @@ function gxLinkedTeams_(type) {
   return ((((gxIdsLoad_(type, true).cfg) || {}).crew) || []).filter(function (x) { return x && String(x.gx || '').trim(); }).length;
 }
 function gxTeams_(type) { return Math.round(+((gxIdsLoad_(type, true).cfg || {}).teams) || 0); }
-// IDS uses the GX One tracker. Refused while no team is linked: the IDS would have no tracker at all.
+// IDS uses the GX One tracker. Teams get their tracker when the dispatcher names them in the morning.
 function gxTrackerOn() {
-  if (!gxLinkedTeams_('WWR') && !gxLinkedTeams_('WCM')) { Logger.log('TIDAK DINYALAKAN: belum ada team yang dihubungkan ke Teknisi GX One (Teams & crew).'); return; }
   gxSwitch_('GX_TRACK_SOURCE', 'gxone');
+  if (!gxLinkedTeams_('WWR') && !gxLinkedTeams_('WCM')) Logger.log('Catatan: belum ada team yang berisi teknisi. Tracker team muncul setelah dispatcher mengisi nama atau teknisi di board.');
 }
 // Back to Traccar.
 function gxTrackerOff() { gxSwitch_('GX_TRACK_SOURCE', ''); }

@@ -1,4 +1,4 @@
-// VERSI: LIVE11 (2026-12-01)
+// VERSI: LIVE12 (2026-12-01)
 // GlobalXtreme BI — IDS (Intelligence Dispatch System). One instance per work-order type: WWR and WCM run as separate pages.
 // Grid first: open jobs (latest WO per CID, still open) are grouped into fixed grid cells. A busy cell (more than gridMin WO)
 // gets its own anchor team, busy cells ranked by their total job score, then as many teams as it needs. A share of the teams
@@ -227,7 +227,12 @@ class Dispatch {
     this.st.log = this.st.log.slice(0, 200);
   }
   tn(n) { const v = (this.st.cfg.names || [])[n]; return v && String(v).trim() ? String(v).trim() : 'Team ' + (n + 1); }
-  setName(n, v) { const a = (this.st.cfg.names || []).slice(); a[n] = String(v || '').slice(0, 40); this.st.cfg.names = a; if (this.ui.draft) { const b = (this.ui.draft.names || []).slice(); b[n] = a[n]; this.ui.draft.names = b; if (this.ui.base) { const o = JSON.parse(this.ui.base), c = (o.names || []).slice(); c[n] = a[n]; o.names = c; this.ui.base = JSON.stringify(o); } this.keepDraft(); } this.ver++; this.save(); this.onChange(); }
+  setName(n, v) {
+    const gx = this.nameLinks(n, v, this.st.cfg.crew || []); if (gx != null) this.putLinks(n, gx);
+    this.rename(n, v);
+    if (gx) this.note(this.tn(n) + ': teknisi GX One ' + gx.split(',').map(x => linkOf(x).name).join(', ') + ' dipasang dari nama team.');
+  }
+  rename(n, v) { const a = (this.st.cfg.names || []).slice(); a[n] = String(v || '').slice(0, 40); this.st.cfg.names = a; if (this.ui.draft) { const b = (this.ui.draft.names || []).slice(); b[n] = a[n]; this.ui.draft.names = b; if (this.ui.base) { const o = JSON.parse(this.ui.base), c = (o.names || []).slice(); c[n] = a[n]; o.names = c; this.ui.base = JSON.stringify(o); } this.keepDraft(); } this.ver++; this.save(); this.onChange(); }
   meta(key) { return this.st.meta[key] || (this.st.meta[key] = { conf: 'none', stat: 'none', aging: [] }); }
 
   /* ---------- trackers (Traccar devices) assigned to teams ---------- */
@@ -1190,6 +1195,9 @@ class Dispatch {
     const i = (map || this.techMap(P.teams.length)).find(j.tech, j.techId);
     return i == null || i >= P.teams.length ? null : i;
   }
+  // Assignment already handled for this WO: moved ("mark") or there before the team was linked ("=mark").
+  techDone(P, j) { const g = (P.gxT || {})[j.key], m = techMark(j); return g === m || g === '=' + m; }
+  linkMark(P, i, j) { const x = this.techNames(i).map(linkOf).find(l => sameTech(l, j.tech, j.techId)); return x ? techHash(x.id || x.name) : null; }
   techPut(P, i, j) {
     P.teams[i].push(j.key); delete P.why[j.key];
     (P.gxT || (P.gxT = {}))[j.key] = techMark(j);
@@ -1197,11 +1205,13 @@ class Dispatch {
   }
   autoTech(P) {
     if (this.readOnly || !P || !this.isLive() || P.date < this.today()) return;
-    const J = this._J, map = this.techMap(P.teams.length), G = P.gxT || (P.gxT = {}), mv = [];
+    const J = this._J, map = this.techMap(P.teams.length), G = P.gxT || (P.gxT = {}), L = P.gxL || {}, mv = [];
     let dirty = false;
     Object.keys(G).forEach(k => { const j = J.by.get(k); if (!j || !j.tech) { delete G[k]; dirty = true; } });
     if (map.size) J.list.slice().sort(this.cmp).forEach(j => {
-      const k = j.key, i = this.techTeam(P, j, map); if (i == null || G[k] === techMark(j)) return;
+      const k = j.key, i = this.techTeam(P, j, map); if (i == null || this.techDone(P, j)) return;
+      // Assigned before its technician was linked to this team: the area plan stays.
+      if (L[this.linkMark(P, i, j)] !== i) { G[k] = '=' + techMark(j); dirty = true; return; }
       const cur = P.teams.findIndex(t => t.includes(k)), nx = P.next.includes(k);
       if ((cur < 0 && !nx) || (cur >= 0 && this.locked(j)) || (nx && P.why[k] === 'customer')) return;
       if (cur === i) { G[k] = techMark(j); dirty = true; return; }
@@ -1209,6 +1219,9 @@ class Dispatch {
       this.techPut(P, i, j);
       mv.push(j.wo + ' → ' + this.tn(i) + ' (' + j.tech + ', dari ' + (cur >= 0 ? this.tn(cur) : 'H+1') + ')');
     });
+    const now = {};
+    for (let i = 0; i < P.teams.length; i++) this.techNames(i).map(linkOf).forEach(l => { const m = techHash(l.id || l.name); if (!(m in now)) now[m] = i; });
+    if (JSON.stringify(now) !== JSON.stringify(L)) { P.gxL = now; dirty = true; }
     if (mv.length) {
       P.teams.forEach((t, i) => { if (!t.length) { P.home[i] = null; if (P.role) P.role[i] = null; } });
       this.changed('Teknisi GX One: ' + mv.length + ' WO ditempatkan ke team teknisinya: ' + mv.slice(0, 15).join(', ') + (mv.length > 15 ? ', …' : '') + '.');
@@ -1229,29 +1242,71 @@ class Dispatch {
     this.techSrc().then(l => { this._techAll = l; this._techErr = ''; }).catch(e => { this._techErr = (e && e.message) || 'failed'; this._techTry = (this._techTry || 0) + 1; })
       .finally(() => { this._techBusy = (this._techTry || 0) >= 2 && !this._techAll; this.onChange(); });
   }
-  // Fills the draft from the team names ("Awa & Ahmad Basitul"): each name is linked when exactly one technician of this
-  // branch fits. Nothing is saved; teams that already have a technician are left as they are.
+  // The technicians a team name means ("Awa & Ahmad Basitul"): each part is taken when exactly one technician of this branch
+  // fits and is not in another team. used = links of the other teams.
+  techMatch(nm, used) {
+    const br = String((this._ctx && this._ctx.name) || '').toLowerCase(), words = s => techKey(s).split(/[^a-z0-9']+/).filter(Boolean), got = [], no = [];
+    nm = String(nm || '').trim(); if (!nm || /^team\s*\d+$/i.test(nm)) return { got, no };
+    const all = this.techList().filter(t => !t.office || !br || t.office.toLowerCase().includes(br)), taken = used.slice();
+    nm.split(/&|\+|\/|,|;|\bdan\b|\band\b/i).map(x => x.trim()).filter(Boolean).forEach(part => {
+      const w = words(part).filter(x => x.length >= 3);
+      const fit = w.length ? all.filter(t => !taken.some(u => sameTech(u, t.name, t.id)) && w.every(x => words(t.name).some(y => y === x || (x.length >= 4 && y.startsWith(x))))) : [];
+      const exact = fit.filter(t => w.every(x => words(t.name).includes(x))), pick = fit.length === 1 ? fit[0] : exact.length === 1 ? exact[0] : null;
+      if (!pick) { no.push(part + (fit.length > 1 ? ' (' + fit.length + ' orang cocok)' : '')); return; }
+      const link = pick.name.replace(/[,|]/g, ' ') + (pick.id ? '|' + pick.id : ''); got.push(link); taken.push(linkOf(link));
+    });
+    return { got, no };
+  }
+  otherLinks(crew, n) { const out = []; (crew || []).forEach((c, i) => { if (i !== n) String((c && c.gx) || '').split(',').forEach(x => { if (x.trim()) out.push(linkOf(x)); }); }); return out; }
   techFill(d, nDet) {
-    const br = String((this._ctx && this._ctx.name) || '').toLowerCase(), words = s => techKey(s).split(/[^a-z0-9']+/).filter(Boolean);
-    const all = this.techList().filter(t => !t.office || !br || t.office.toLowerCase().includes(br)), used = [], crew = (d.crew || []).slice(), done = [], miss = [];
-    crew.forEach(c => String((c && c.gx) || '').split(',').forEach(x => { if (x.trim()) used.push(linkOf(x)); }));
+    const crew = (d.crew || []).slice(), done = [], miss = [];
     for (let n = 0; n < nDet; n++) {
       const nm = String((d.names || [])[n] || '').trim();
-      if (!nm || /^team\s*\d+$/i.test(nm) || String((crew[n] && crew[n].gx) || '').trim()) continue;
-      const got = [], no = [];
-      nm.split(/&|\+|\/|,|;|\bdan\b|\band\b/i).map(x => x.trim()).filter(Boolean).forEach(part => {
-        const w = words(part).filter(x => x.length >= 3);
-        const fit = w.length ? all.filter(t => !used.some(u => sameTech(u, t.name, t.id)) && w.every(x => words(t.name).some(y => y === x || (x.length >= 4 && y.startsWith(x))))) : [];
-        const exact = fit.filter(t => w.every(x => words(t.name).includes(x))), pick = fit.length === 1 ? fit[0] : exact.length === 1 ? exact[0] : null;
-        if (!pick) { no.push(part + (fit.length > 1 ? ' (' + fit.length + ' orang cocok)' : '')); return; }
-        const link = pick.name.replace(/[,|]/g, ' ') + (pick.id ? '|' + pick.id : ''); got.push(link); used.push(linkOf(link));
-      });
-      if (got.length) { crew[n] = { ...(crew[n] || {}), gx: got.join(', ') }; done.push(nm); }
-      if (no.length) miss.push(nm + ': ' + no.join(', '));
+      if (!nm || String((crew[n] && crew[n].gx) || '').trim()) continue;
+      const r = this.techMatch(nm, this.otherLinks(crew, n));
+      if (r.got.length) { crew[n] = { ...(crew[n] || {}), gx: r.got.join(', ') }; done.push(nm); }
+      if (r.no.length) miss.push(nm + ': ' + r.no.join(', '));
     }
     d.crew = crew;
     this.ui.techMsg = done.length + ' team terisi otomatis, belum disimpan. Cek namanya satu per satu, lalu klik Save team details.' + (miss.length ? ' Belum ketemu: ' + miss.join('; ') + '. Pilih manual.' : '');
     this.onChange();
+  }
+  // Daily routine (2026-12-01): the plan is made by area without names; in the morning the dispatcher puts names on the
+  // teams. A name typed on a team links its technicians (and so their trackers); an emptied name removes them.
+  nameLinks(n, name, crew) {
+    if (!this.isLive() && !this.gxTracker()) return null;
+    const c = crew[n] || {};
+    if (!String(name || '').trim()) return c.gx ? '' : null;
+    const r = this.techMatch(name, this.otherLinks(crew, n));
+    if (r.got.length) return r.got.join(', ');
+    return c.gx && c.gxd !== this.today() ? '' : null;      // another name than yesterday: yesterday's technicians do not stay
+  }
+  putLinks(n, gx) {
+    const set = a => { const x = (a || []).slice(); x[n] = { ...(x[n] || {}), gx, gxd: this.today() }; return x; };
+    this.st.cfg.crew = set(this.st.cfg.crew);
+    if (this.ui.draft) { this.ui.draft.crew = set(this.ui.draft.crew); if (this.ui.base) { const o = JSON.parse(this.ui.base); o.crew = set(o.crew); this.ui.base = JSON.stringify(o); } this.keepDraft(); }
+  }
+  // Technician chosen in the header of a team: an unnamed team gets its name from the technicians.
+  techPick(n, v) {
+    const links = this.techNames(n).concat([v]); this.putLinks(n, links.join(', '));
+    const short = links.map(x => linkOf(x).name.split(/\s+/).slice(0, 2).join(' ')).join(' & ').slice(0, 40), was = String((this.st.cfg.names || [])[n] || '').trim();
+    if (!was || was === this.crew(n).gxn) { const c = this.st.cfg.crew.slice(); c[n] = { ...c[n], gxn: short }; this.st.cfg.crew = c; this.rename(n, short); }
+    this.changed(this.tn(n) + ': teknisi GX One ' + linkOf(v).name + ' dipasang.');
+  }
+  techDrop(n, k) { const l = this.techNames(n), x = l[k]; this.putLinks(n, l.filter((y, i) => i !== k).join(', ')); this.changed(this.tn(n) + ': teknisi GX One ' + linkOf(x).name + ' dilepas.'); }
+  techHead(e, P, n) {
+    if (!this.isLive() && !this.gxTracker()) return null;
+    const mine = this.techNames(n), ro = this.readOnly, dv = this.gxTracker() ? this.devs() : null;
+    if (ro && !mine.length) return null;
+    const other = this.otherLinks(this.st.cfg.crew, n), opts = ro ? [] : this.techList().filter(t => !mine.some(x => sameTech(linkOf(x), t.name, t.id)) && !other.some(o => sameTech(o, t.name, t.id)));
+    const br = String((this._ctx && this._ctx.name) || '').toLowerCase(), here = opts.filter(t => !t.office || !br || t.office.toLowerCase().includes(br)).sort((a, b) => a.name.localeCompare(b.name));
+    return e('div', { key: 'th', style: { display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' } },
+      ...mine.map((x, i) => { const l = linkOf(x), t = dv && dv.find(v => sameTech(l, v.name, v.uniqueId)), on = t && t.state === 'online';
+        return e('span', { key: 't' + i, title: dv ? (t ? (t.lat == null ? 'menunggu posisi' : t.state) : 'tidak ada di tracker GX One') : 'Teknisi GX One', style: { display: 'inline-flex', alignItems: 'center', gap: 5, padding: '1px 6px', borderRadius: 3, background: C.soft, color: C.ink, font: "500 11px 'Inter',system-ui,sans-serif" } },
+          dv ? e('span', { style: { width: 7, height: 7, borderRadius: '50%', background: on ? C.good : t && t.lat != null ? C.warn : '#9A9A95' } }) : null, l.name,
+          ro ? null : e('button', { type: 'button', 'aria-label': 'Lepas ' + l.name, onClick: () => this.techDrop(n, i), style: { border: 0, padding: 0, background: 'none', color: 'inherit', cursor: 'pointer', font: SANS } }, '×')); }),
+      ro ? null : e('select', { key: 'ts', value: '', 'aria-label': this.tn(n) + ': pasang teknisi', onChange: ev => { if (ev.target.value) this.techPick(n, ev.target.value); }, style: { padding: '2px 4px', border: '1px solid ' + C.line, borderRadius: 3, background: C.white, color: mine.length ? C.muted : C.ink, font: "500 11px 'Inter',system-ui,sans-serif", maxWidth: 130 } },
+        e('option', { value: '' }, '+ teknisi'), ...here.map(t => e('option', { key: t.k, value: t.name.replace(/[,|]/g, ' ') + (t.id ? '|' + t.id : '') }, t.name + (t.n ? ' (' + t.n + ' WO)' : '')))));
   }
   // Team details: the GX One technicians of a team as removable chips, and a list to add one.
   techField(e, cr, upd, d, n, nDet) {
@@ -1906,9 +1961,9 @@ class Dispatch {
     const hold = (keepLocked ? P.next || [] : []).filter(k => oldWhy[k] === 'customer' && J.by.has(k) && !placed.has(k));
     hold.forEach(k => placed.add(k));
     // Assigned in GX One: straight into the technician's team, before anything else is planned.
-    P.gxT = {};
+    const hadT = P.gxT || {}; P.gxT = {};
     const tmap = this.techMap(nT);
-    if (this.isLive() && tmap.size) J.list.slice().sort(this.cmp).forEach(j => { if (placed.has(j.key)) return; const i = this.techTeam(P, j, tmap); if (i == null) return; placed.add(j.key); this.techPut(P, i, j); });
+    if (this.isLive() && tmap.size) J.list.slice().sort(this.cmp).forEach(j => { const was = hadT[j.key], m = techMark(j); if (was === '=' + m) P.gxT[j.key] = was; if (placed.has(j.key) || was !== m) return; const i = this.techTeam(P, j, tmap); if (i == null) return; placed.add(j.key); this.techPut(P, i, j); });
     const side = J.list.filter(j => (j.pend || j.noLoc) && !placed.has(j.key)).map(j => j.key);   // Pending / no location: H+1
     side.forEach(k => placed.add(k));
     const CX = this.clusters(J.list.filter(j => !placed.has(j.key)), B);
@@ -2015,7 +2070,7 @@ class Dispatch {
   // given to the field is not disturbed.
   place(P, j, B) {
     // Assigned in GX One: its technician's team, also when the day is full (the board flags it).
-    const gt = this.techTeam(P, j); if (gt != null && (P.gxT || {})[j.key] !== techMark(j)) { this.techPut(P, gt, j); return true; }
+    const gt = this.techTeam(P, j); if (gt != null && !this.techDone(P, j) && (P.gxL || {})[this.linkMark(P, gt, j)] === gt) { this.techPut(P, gt, j); return true; }
     const cfg = this.st.cfg, J = this._J;
     let best = null;
     P.teams.forEach((ids, i) => {
@@ -2711,6 +2766,7 @@ class Dispatch {
     }
     // The midday rebalance is offered, never run by itself: the dispatchers' schedule only changes when they choose.
     const rebDue = !this.readOnly && cfg.rebOn && P.date === this.today() && P.reb !== P.date && !P.prov && this.nowMin() >= cfg.rebAt;
+    if (this.active) this.loadTech();
     if (this.active) { this.autoGx(P); this.autoTech(P); this.autoTag(P); this.autoMass(P); this.autoCheckout(P); this.autoCheckin(P); this.idleCheck(P); }
     const T = this.calc(P, B);
     this.etaPublish(P, T);
@@ -3420,7 +3476,7 @@ class Dispatch {
       section(n, this.nameInput(e, n), col(n), [
         pill(t.ids.length ? t.ids.length + ' jobs' : 'Idle', t.ids.length ? 'good' : null, 'pj'),
         t.ids.length ? e('span', { key: 'tt', style: { font: MONO, color: t.finish > this.tend(n) ? C.warn : C.muted } }, nf1(t.work / 60) + ' h work · ' + t.trav + ' min drive · ' + nf1(t.dist) + ' km · done ' + hm(t.finish)) : null,
-        e('div', { key: 'br', style: { flexBasis: '100%', display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' } }, this.baseRow(e, P, n, home), this.evRow(e, P, n))], t.rows.length);
+        e('div', { key: 'br', style: { flexBasis: '100%', display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' } }, this.techHead(e, P, n), this.baseRow(e, P, n, home), this.evRow(e, P, n))], t.rows.length);
       if (!t.rows.length) rows.push(e('tr', { key: 'e' + n }, e('td', { colSpan: heads.length, style: { padding: '8px', font: SANS, color: C.muted } }, ro ? 'No jobs' : 'No jobs. Drag a job onto the team header, or use Move to.')));
       rows.push(...this.holdCards(e, P, n, heads.length));
       rows.push(...this.withBreaks(P, n, t.rows, (r, i) => this.rowEl(e, P, r.j, r, n, i, pill), (x, k) => this.breakCard(e, x, n + '-' + k, true, heads.length)));
@@ -3487,7 +3543,7 @@ class Dispatch {
       const span = Math.max(60, this.tend(n) - this.tstart(n));
       const home = P.home[n] ? this.M.cellLabel(P.home[n]) : null;
       const est = t.rows.filter(r => !r.road).length;
-      cols.push(this.column(e, n, this.nameInput(e, n), col(n), [this.baseRow(e, P, n, home), this.evRow(e, P, n)].concat(t.ids.length ? [
+      cols.push(this.column(e, n, this.nameInput(e, n), col(n), [this.techHead(e, P, n), this.baseRow(e, P, n, home), this.evRow(e, P, n)].concat(t.ids.length ? [
         e('div', { key: 'bar', style: { display: 'flex', height: 6, borderRadius: 2, overflow: 'hidden', background: C.soft }, title: 'Dark = on-site work, yellow = travel' },
           e('div', { style: { width: Math.min(100, t.work / span * 100) + '%', background: C.ink } }),
           e('div', { style: { width: Math.max(0, Math.min(100 - t.work / span * 100, t.trav / span * 100)) + '%', background: C.acc } })),
@@ -3791,7 +3847,7 @@ class Dispatch {
       e('span', { style: { font: "600 12.5px 'Inter',system-ui,sans-serif", color: C.ink } }, title),
       e('span', { style: { font: SANS, color: color || C.muted } }, note));
     const detBlock = [
-      head('h1', '1 · Team details (name, tracker' + (this.isLive() ? ', teknisi GX One)' : ')'), (this.isLive() ? 'Teknisi GX One: WO yang ditugaskan ke teknisi itu masuk ke team ini. Menyimpan hubungan baru langsung memindahkan WO-nya. ' : '') + 'Name and tracker are safe to change at any time: saving them does not change any ETA, team or order of the schedule. ' + nDet + ' teams: follows the number of teams in charge today. A tracker that parks at a team\u2019s first WO (or a WO it is checked in at) is given to that team automatically (AUTO); correct it here if it is wrong.', C.good),
+      head('h1', '1 · Team details (name, tracker' + (this.isLive() ? ', teknisi GX One)' : ')'), (this.isLive() ? 'Teknisi GX One: nama team yang diisi otomatis menghubungkan teknisinya, nama yang dikosongkan melepasnya. Penugasan baru di GX One setelah itu masuk ke team ini; WO yang sudah ditugaskan sebelumnya tidak dipindah. ' : '') + 'Name and tracker are safe to change at any time: saving them does not change any ETA, team or order of the schedule. ' + nDet + ' teams: follows the number of teams in charge today. A tracker that parks at a team\u2019s first WO (or a WO it is checked in at) is given to that team automatically (AUTO); correct it here if it is wrong.', C.good),
       ...(this.isLive() || this.gxTracker() ? [row('', [btn('tf', 'Isi teknisi otomatis dari nama team', () => this.techFill(d, nDet), false, null),
         e('span', { key: 'tfm', style: { font: SANS, color: this._techErr ? C.warn : C.muted } }, this.ui.techMsg || (this._techErr ? 'Daftar teknisi belum bisa dibaca: ' + this._techErr : this._techAll ? this._techAll.length + ' teknisi GX One tersedia.' : 'Memuat daftar teknisi GX One…'))], 'tfr')] : []),
       ...detailRows,
@@ -3960,8 +4016,12 @@ class Dispatch {
     const day = this.today(), plans = Object.values(this.st.plans || {}).filter(P => P && P.date === day);
     for (let i = 0; i < n; i++) {
       // Only what this person changed is written, so a tracker tagged automatically meanwhile is not undone.
-      if (pick.names[i] !== bPick.names[i]) { names[i] = pick.names[i].slice(0, 40); bNames[i] = (d.names || [])[i]; }
-      if (pick.gx[i] !== bPick.gx[i]) { crew[i] = { ...(crew[i] || {}), gx: pick.gx[i].slice(0, 600) }; bCrew[i] = { ...(bCrew[i] || {}), gx: ((d.crew || [])[i] || {}).gx }; gxCh = true; }
+      if (pick.names[i] !== bPick.names[i]) {
+        names[i] = pick.names[i].slice(0, 40); bNames[i] = (d.names || [])[i];
+        // A new or emptied name also sets its technicians, unless they were chosen by hand here.
+        if (pick.gx[i] === bPick.gx[i]) { const g = this.nameLinks(i, names[i], crew); if (g != null) { pick.gx[i] = g; const dc = (d.crew || []).slice(); dc[i] = { ...(dc[i] || {}), gx: g }; d.crew = dc; } }
+      }
+      if (pick.gx[i] !== bPick.gx[i]) { crew[i] = { ...(crew[i] || {}), gx: pick.gx[i].slice(0, 600), gxd: day }; bCrew[i] = { ...(bCrew[i] || {}), gx: ((d.crew || [])[i] || {}).gx }; gxCh = true; }
       if (pick.apps[i] !== bPick.apps[i]) {
         const was = String((crew[i] || {}).app || '');
         crew[i] = { ...(crew[i] || {}), app: pick.apps[i] };
@@ -3979,7 +4039,7 @@ class Dispatch {
     c.names = names; c.crew = crew;
     base.names = bNames; base.crew = bCrew; this.ui.base = JSON.stringify(base);
     this.keepDraft(); this.ui.saveAt = Date.now();
-    if (gxCh) return this.changed('Team details saved, teknisi GX One diperbarui. WO yang ditugaskan ke teknisi itu masuk ke team-nya.');
+    if (gxCh) return this.changed('Team details saved, teknisi GX One diperbarui. Penugasan baru di GX One masuk ke team-nya.');
     this.changed('Team details saved (names and trackers). ETA times, teams and the order of the schedule were not changed.');
   }
   // Save never re-plans (2026-11-10): names, trackers, hubs, shifts, the number of teams and every planning setting are
@@ -4032,7 +4092,7 @@ class Dispatch {
       maxHop: clean(d.maxHop, 5, 180, DEF.maxHop), ring: Math.round(clean(d.ring, 0, 5, DEF.ring)), ring2: Math.round(clean(d.ring2, 0, 8, DEF.ring2)), hop2: clean(d.hop2, 5, 240, DEF.hop2), homeDetour: clean(d.homeDetour, 0, 120, DEF.homeDetour), nearM: Math.round(clean(d.nearM, 0, 3000, DEF.nearM)), nearDelay: clean(d.nearDelay, 0, 240, DEF.nearDelay), ciM: Math.round(clean(d.ciM, 0, 500, DEF.ciM)), coM: Math.round(clean(d.coM, 0, 2000, DEF.coM)), coKmh: clean(d.coKmh, 3, 60, DEF.coKmh), coMin: clean(d.coMin, 0, 240, DEF.coMin), coBack: clean(d.coBack, 0, 480, DEF.coBack), idleOn: d.idleOn !== false, idleStop: clean(d.idleStop, 10, 240, DEF.idleStop), idleHub: clean(d.idleHub, 5, 240, DEF.idleHub), idleHubLeft: clean(d.idleHubLeft, 0, 480, DEF.idleHubLeft), idleLong: clean(d.idleLong, 10, 480, DEF.idleLong), idleHubM: clean(d.idleHubM, 50, 2000, DEF.idleHubM),
       start: d.start, end: Math.max(d.start + 60, d.end), lastBefore: clean(d.lastBefore, 0, 480, DEF.lastBefore), maxAge: Math.round(clean(d.maxAge, 0, 3650, DEF.maxAge)),
       blocked: d.blocked === true || d.blocked === 'intracity' ? d.blocked : false, prog: !!d.prog, bases: { ...d.bases }, names: (d.names || c.names || []).map(x => String(x == null ? '' : x).trim().slice(0, 40)),
-      crew: (d.crew || []).map(x => x ? { base: Math.max(0, Math.round(+x.base || 0)), start: isFinite(x.start) && x.start !== '' ? +x.start : undefined, end: isFinite(x.end) && x.end !== '' && x.end !== null ? +x.end : undefined, app: x.app || '', gx: x.gx || '' } : null),
+      crew: (d.crew || []).map(x => x ? { base: Math.max(0, Math.round(+x.base || 0)), start: isFinite(x.start) && x.start !== '' ? +x.start : undefined, end: isFinite(x.end) && x.end !== '' && x.end !== null ? +x.end : undefined, app: x.app || '', gx: x.gx || '', gxd: x.gxd || '', gxn: x.gxn || '' } : null),
       breakEst: clean(d.breakEst, 5, 240, DEF.breakEst), probEst: clean(d.probEst, 5, 480, DEF.probEst), massH: clean(d.massH, 0.5, 12, DEF.massH), massM: Math.round(clean(d.massM, 0, 2000, DEF.massM)),
       gridMin: Math.round(clean(d.gridMin, 0, 50, DEF.gridMin)), floatPct: clean(d.floatPct, 0, 50, DEF.floatPct),
       lunchAt: clean(d.lunchAt, 0, 1439, DEF.lunchAt), lunchMin: clean(d.lunchMin, 0, 180, DEF.lunchMin), slaB0: clean(d.slaB0, 0, 5000, DEF.slaB0), slaBd: clean(d.slaBd, 0, 5000, DEF.slaBd),

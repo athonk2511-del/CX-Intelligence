@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-01 g (IDS: teknisi mengikuti alur harian dispatcher)
+
+### Changed
+
+- **Mengisi nama team menghubungkan teknisi dan tracker-nya**; mengosongkan nama melepasnya. Teknisi juga bisa dipilih lewat **+ teknisi** di header team, di board dan list.
+- **Menghubungkan teknisi tidak mengubah plan area.** Hanya penugasan di GX One setelah team terhubung yang memindahkan WO.
+- `gxTrackerOn` bisa dijalankan sebelum ada team yang berisi teknisi.
+
 ## 2026-12-01 f (IDS: plan besar tetap cepat)
 
 ### Fixed
