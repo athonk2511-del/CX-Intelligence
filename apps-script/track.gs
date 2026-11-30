@@ -1,4 +1,4 @@
-/* VERSI: LIVE8 (2026-12-01) */
+/* VERSI: LIVE9 (2026-12-01) */
 /* CX Intelligence — technician positions from the GX One tracker for the IDS, instead of Traccar.
  *
  * Add this file to the proxy project (+ → Script, name it "track"). It uses gxWoCall_ and GX_WO_TOKEN of wo.gs.
@@ -224,4 +224,38 @@ function gxTrackTest() {
   } catch (e) { L.push('Match with work orders not tested: ' + (e.message || e)); }
   L.push('', 'Source now: ' + (gxTrkOn_() ? 'GX One tracker' : 'Traccar'));
   Logger.log(L.join('\n'));
+}
+
+/* ---------- switches, run by hand in the editor ----------
+ * The Script properties page of Google shows at most 50 rows and is full of IDS plan parts, so the switches are set here:
+ * pick a function → Run → read the log. No deploy is needed afterwards; reload the IDS screens.
+ */
+function gxSwitch_(key, value) {
+  const P = PropertiesService.getScriptProperties();
+  if (value) P.setProperty(key, value); else P.deleteProperty(key);
+  ['gxtrk', 'gxtrk_err', 'gxtrk_busy', 'gxwo_err'].forEach(function (k) { CacheService.getScriptCache().remove(k); });
+  gxStatus();
+}
+// How many teams of each IDS are linked to a GX One technician.
+function gxLinkedTeams_(type) {
+  return ((((gxIdsLoad_(type).cfg) || {}).crew) || []).filter(function (x) { return x && String(x.gx || '').trim(); }).length;
+}
+// IDS uses the GX One tracker. Refused while no team is linked: the IDS would have no tracker at all.
+function gxTrackerOn() {
+  if (!gxLinkedTeams_('WWR') && !gxLinkedTeams_('WCM')) { Logger.log('TIDAK DINYALAKAN: belum ada team yang dihubungkan ke Teknisi GX One (Teams & crew).'); return; }
+  gxSwitch_('GX_TRACK_SOURCE', 'gxone');
+}
+// Back to Traccar.
+function gxTrackerOff() { gxSwitch_('GX_TRACK_SOURCE', ''); }
+// Work orders from GX One (live), or back to the CSV files. Upload the newest CSV files before gxWoLiveOff.
+function gxWoLiveOn() { gxSwitch_('GX_WO_MODE', 'live'); }
+function gxWoLiveOff() { gxSwitch_('GX_WO_MODE', 'off'); }
+// What is on now. Shows no token.
+function gxStatus() {
+  const P = PropertiesService.getScriptProperties();
+  Logger.log(['Tracker IDS   : ' + (gxTrkOn_() ? 'GX One' : 'Traccar'),
+    'Work order IDS: ' + { live: 'LIVE dari GX One', compare: 'file CSV (mode uji)', off: 'file CSV' }[gxWoMode_()],
+    'Token GX One  : ' + (P.getProperty('GX_WO_TOKEN') ? 'terisi' : 'KOSONG'),
+    'Team terhubung ke teknisi: WWR ' + gxLinkedTeams_('WWR') + ', WCM ' + gxLinkedTeams_('WCM'),
+    'Jumlah Script properties: ' + P.getKeys().length].join('\n'));
 }

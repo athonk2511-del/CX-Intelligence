@@ -7,7 +7,7 @@ Traccar tetap dipakai sampai `GX_TRACK_SOURCE` diisi `gxone`. Pengaturan Traccar
 ## 1. Pasang
 
 1. Upload isi zip ke repo (dan server dashboard).
-2. Apps Script: **+ → Script**, nama `track`, tempel isi `apps-script/track.gs`. Ganti isi `Roles.gs` dan `WO.gs` dengan versi terbaru. Baris pertama tiap file menyebut versinya: `WO.gs` dan `Roles.gs` LIVE6, `track.gs` LIVE8.
+2. Apps Script: **+ → Script**, nama `track`, tempel isi `apps-script/track.gs`. Ganti isi `Roles.gs` dan `WO.gs` dengan versi terbaru. Baris pertama tiap file menyebut versinya: `WO.gs` dan `Roles.gs` LIVE6, `track.gs` LIVE9.
 3. Pilih file **track**, fungsi **gxTrackTest** → **Run**. Salin seluruh log. Log tidak memuat nama, employee ID, atau koordinat.
 4. **Jangan lanjut ke langkah 2 sebelum log diperiksa.**
 
@@ -15,10 +15,18 @@ Traccar tetap dipakai sampai `GX_TRACK_SOURCE` diisi `gxone`. Pengaturan Traccar
 
 1. **Deploy → Manage deployments → Edit → New version → Deploy.**
 2. Hubungkan team ke teknisi di **Teams & crew → Teknisi GX One**, di IDS WWR dan WCM. Teknisi dicocokkan lewat employee ID, jadi nama yang ditulis berbeda di WO dan tracker tidak masalah. Identifier Traccar tidak dipakai.
-3. Script property `GX_TRACK_SOURCE` = `gxone`.
+3. Di Apps Script, file **track**, pilih fungsi **gxTrackerOn** → **Run**.
 4. Reload semua layar. Di **Info & legenda** harus muncul **Live from GX One tracker**.
 
-Kembali ke Traccar: kosongkan `GX_TRACK_SOURCE`, lalu reload semua layar.
+Kembali ke Traccar: jalankan **gxTrackerOff**, lalu reload semua layar.
+
+| Fungsi | Artinya |
+| --- | --- |
+| `gxStatus` | Melihat sakelar mana yang menyala |
+| `gxTrackerOn` / `gxTrackerOff` | Tracker GX One / Traccar |
+| `gxWoLiveOn` / `gxWoLiveOff` | WO live dari GX One / file CSV |
+
+Halaman Script Properties hanya bisa menampilkan 50 baris dan sudah penuh oleh potongan plan IDS, jadi pakai fungsi ini. **Jangan menyimpan dari halaman itu saat IDS sedang dipakai**, karena nilai plan yang lama bisa ikut tersimpan.
 
 ## Perbedaan dengan Traccar
 

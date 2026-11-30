@@ -50,7 +50,7 @@ Layar versi lama yang belum di-reload tidak bisa menyimpan plan atau mengirim ET
 | `off` | Kembali ke file WO. Upload file WO terbaru dulu |
 | `compare` | IDS memakai file WO, admin melihat bedanya dengan GX One |
 
-Mode bisa diubah kapan saja tanpa deploy ulang.
+Mode bisa diubah kapan saja tanpa deploy ulang, lewat fungsi **gxWoLiveOn** atau **gxWoLiveOff** di file **track** (halaman Script Properties sudah penuh).
 
 ## Pengaman
 
