@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-01 b (IDS: tracker internal GX One)
+
+### Added
+
+- **Tracker GX One** sebagai pengganti Traccar, lewat proxy (`apps-script/track.gs`). Nonaktif sampai `GX_TRACK_SOURCE` = `gxone`; sampai saat itu Traccar tetap dipakai. Token tracker tidak pernah sampai ke browser.
+- Tracker team mengikuti teknisi yang dihubungkan di Team details. Auto check-in, auto check-out, gangguan massal, dan alarm teknisi memakai posisi GX One.
+- `gxTrackTest` untuk memeriksa keempat endpoint tracker. Langkah pasang di **TRACKER_SETUP.md**.
+
 ## 2026-12-01 (IDS: alert jadi running text, info bisa disembunyikan, zoom peta)
 
 ### Changed

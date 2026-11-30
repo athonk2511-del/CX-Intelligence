@@ -1,0 +1,177 @@
+/* CX Intelligence — technician positions from the GX One tracker for the IDS, instead of Traccar.
+ *
+ * Add this file to the proxy project (+ → Script, name it "track"). It uses gxWoCall_ and GX_WO_TOKEN of wo.gs.
+ * See TRACKER_SETUP.md.
+ *
+ * Script properties used:
+ *   GX_TRACK_SOURCE  gxone = IDS uses the GX One tracker. Empty = Traccar, as before.
+ *   GX_TRACK_MAP     Optional JSON that overrides the field mapping, for example {"emp":"employee.code","time":"lastSeen"}
+ *   GX_TRACK_QUERY   Optional query string added to the position list, for example "companyOfficeIds=1".
+ */
+const GX_TRK = '/technician-trackings';
+const GX_TRK_TTL = 25;             // seconds one snapshot is shared by every screen
+const GX_TRK_PATHS = {
+  emp: ['employeeId', 'employee.employeeId', 'technician.employeeId', 'employee.id', 'technician.id'],
+  name: ['fullName', 'employee.fullName', 'technician.fullName', 'employeeName', 'technicianName', 'name', 'employee.name', 'technician.name'],
+  lat: ['latitude', 'lat'], lng: ['longitude', 'lng', 'long', 'lon'],
+  time: ['trackedAt', 'recordedAt', 'locatedAt', 'capturedAt', 'lastSeenAt', 'lastLocationAt', 'lastTrackedAt', 'lastUpdatedAt', 'trackingAt', 'timestamp', 'time', 'date', 'updatedAt', 'createdAt'],
+  speed: ['speed', 'velocity'], battery: ['batteryLevel', 'battery', 'batteryPercentage'], acc: ['accuracy', 'horizontalAccuracy'],
+  office: ['companyOffice', 'employee.companyOffice', 'technician.companyOffice', 'branchOffice', 'branch'],
+  on: ['trackingEnabled', 'isTrackingEnabled', 'setting.trackingEnabled'],
+};
+function gxTrkOn_() { return String(PropertiesService.getScriptProperties().getProperty('GX_TRACK_SOURCE') || '').trim().toLowerCase() === 'gxone'; }
+function gxTrkMap_() {
+  const s = PropertiesService.getScriptProperties().getProperty('GX_TRACK_MAP');
+  if (!s) return {};
+  try { return JSON.parse(s) || {}; } catch (e) { throw new Error('GX_TRACK_MAP is not valid JSON'); }
+}
+
+/* ---------- mapping (plain functions) ---------- */
+function gxTrkPick_(o, key, map) {
+  const paths = (map[key] ? [map[key]] : []).concat(GX_TRK_PATHS[key]);
+  for (let i = 0; i < paths.length; i++) { const v = gxWoAt_(o, paths[i]); if (typeof v === 'boolean') return String(v); const s = gxWoText_(v); if (s) return s; }
+  return '';
+}
+// The object that holds the coordinates: the row itself, or a part of it such as lastLocation.
+function gxTrkSpot_(o, map, d) {
+  if (!o || typeof o !== 'object' || Array.isArray(o) || (d || 0) > 3) return null;
+  if (gxTrkPick_(o, 'lat', map) && gxTrkPick_(o, 'lng', map)) return o;
+  const ks = Object.keys(o);
+  for (let i = 0; i < ks.length; i++) { const r = gxTrkSpot_(o[ks[i]], map, (d || 0) + 1); if (r) return r; }
+  return null;
+}
+function gxTrkMs_(s) {
+  if (/^\d{10}$/.test(s)) return +s * 1000;
+  if (/^\d{13}$/.test(s)) return +s;
+  // Date text without a time is not a position time.
+  return /\d{1,2}:\d{2}/.test(s) ? gxWoMs_(/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d$/.test(s) || /^\d\d\/\d\d\/\d{4} \d\d:\d\d$/.test(s) ? s + ':00' : s) : NaN;
+}
+function gxTrkTime_(o, spot, map) {
+  const keys = (map.time ? [map.time] : []).concat(GX_TRK_PATHS.time), src = spot === o ? [o] : [spot, o];
+  for (let s = 0; s < src.length; s++) for (let i = 0; i < keys.length; i++) {
+    const t = gxTrkMs_(gxWoText_(gxWoAt_(src[s], keys[i])));
+    if (t > 0) return t;
+  }
+  return NaN;
+}
+// Newest usable position per technician: [employee id, name, lat, lng, time ms, speed km/h or null, battery or null, office].
+function gxTrkNormalize_(raw, map, now) {
+  const by = {}, bad = { emp: 0, xy: 0, time: 0, future: 0, off: 0 };
+  raw.forEach(function (o) {
+    const emp = gxTrkPick_(o, 'emp', map), spot = gxTrkSpot_(o, map, 0);
+    if (gxTrkPick_(o, 'on', map) === 'false') { bad.off++; return; }
+    if (!emp) { bad.emp++; return; }
+    const xy = spot && gxWoXY_(gxTrkPick_(spot, 'lat', map), gxTrkPick_(spot, 'lng', map));
+    if (!xy) { bad.xy++; return; }
+    const t = gxTrkTime_(o, spot, map);
+    if (!(t > 0)) { bad.time++; return; }
+    if (t > now + 5 * 60000) { bad.future++; return; }
+    if (by[emp] && by[emp][4] >= t) return;
+    const num = function (k) { const s = gxTrkPick_(spot, k, map) || gxTrkPick_(o, k, map); return s !== '' && isFinite(+s) ? +s : null; };
+    by[emp] = [emp, gxTrkPick_(o, 'name', map) || emp, xy[0], xy[1], t, num('speed'), num('battery'), gxTrkPick_(o, 'office', map)];
+  });
+  const rows = Object.keys(by).sort().map(function (k) { return by[k]; }), issues = [];
+  if (!raw.length) issues.push('The tracker answered no technician.');
+  else if (!rows.length) issues.push('No usable position: ' + JSON.stringify(bad) + '.');
+  if (bad.future > raw.length * 0.2) issues.push(bad.future + ' positions lie in the future: check the time zone of the tracker.');
+  return { rows: rows, bad: bad, issues: issues };
+}
+// Every page of one list. call(path, query) answers a parsed body.
+function gxTrkPages_(call, path, query, max) {
+  let raw = [], pages = 1, n = 0, total = null;
+  for (let p = 1; p <= Math.min(pages, max || 10); p++) {
+    const b = call(path, query + (query ? '&' : '') + 'page=' + p), rows = gxWoRows_(b), pg = gxWoPaging_(b);
+    if (!rows) { const one = b && (b.result || b.data); if (pg.total === 0) break; if (one && typeof one === 'object') raw.push(one); break; }
+    n++; raw = raw.concat(rows);
+    if (pg.pages != null) pages = pg.pages;
+    if (pg.total != null) total = pg.total;
+    if (!rows.length) break;
+  }
+  return { raw: raw, pages: n, total: total, cut: pages > (max || 10) };
+}
+
+/* ---------- shared snapshot ---------- */
+// GET action=gxtrack: { gxtrack: { on, at, rows, problem } }
+function gxTrkGet_(user) {
+  if (user.role !== 'admin' && !(user.menus || []).some(function (m) { return GX_TRACK_MENUS.indexOf(m) !== -1; })) return gxJson_({ error: 'UNAUTHORIZED' });
+  if (!gxTrkOn_()) return gxJson_({ gxtrack: { on: false } });
+  const c = CacheService.getScriptCache();
+  let s = null, problem = c.get('gxtrk_err') || '';
+  try { s = JSON.parse(c.get('gxtrk') || 'null'); } catch (e) {}
+  if (!problem && (!s || Date.now() - s.at > GX_TRK_TTL * 1000) && !c.get('gxtrk_busy')) {
+    c.put('gxtrk_busy', '1', 60);
+    try {
+      const map = gxTrkMap_(), extra = String(PropertiesService.getScriptProperties().getProperty('GX_TRACK_QUERY') || '').replace(/^[?&]+/, '');
+      const all = gxTrkPages_(function (path, q) { return gxWoCall_(path, q, false); }, GX_TRK, 'limit=200' + (extra ? '&' + extra : ''));
+      const nz = gxTrkNormalize_(all.raw, map, Date.now());
+      if (nz.issues.length) throw new Error(nz.issues.join(' '));
+      s = { at: Date.now(), rows: nz.rows };
+      c.put('gxtrk', JSON.stringify(s), 900);
+    } catch (e) { problem = String(e.message || e).slice(0, 300); c.put('gxtrk_err', problem, 30); }
+    finally { c.remove('gxtrk_busy'); }
+  }
+  return gxJson_({ gxtrack: { on: true, at: s ? s.at : 0, rows: s ? s.rows : null, problem: problem || null } });
+}
+
+/* ---------- run by hand in the editor ----------
+ * gxTrackTest asks the four tracker endpoints once and logs their shape and what the IDS understands. No name, employee id
+ * or coordinate is logged.
+ */
+function gxTrkShape_(o, L, pre, d) {
+  Object.keys(o).forEach(function (k) {
+    const v = o[k], p = pre + k;
+    if (v && typeof v === 'object' && !Array.isArray(v) && d < 4) return gxTrkShape_(v, L, p + '.', d + 1);
+    if (Array.isArray(v)) { L.push('  ' + p + ': list(' + v.length + ')'); if (v[0] && typeof v[0] === 'object' && d < 4) gxTrkShape_(v[0], L, p + '[].', d + 1); return; }
+    L.push('  ' + p + ': ' + (v === null ? 'null' : typeof v === 'string' && /\d{1,4}[-\/]\d{1,2}[-\/]\d{1,4}|^\d{1,2}:\d{2}/.test(v) ? 'date text like ' + v.replace(/\d/g, '9').slice(0, 30) : typeof v));
+  });
+}
+function gxTrackTest() {
+  const L = [], map = gxTrkMap_(), now = Date.now();
+  const ask = function (title, path, query) {
+    L.push('', '== ' + title + (query ? '  (' + query + ')' : ''));
+    try {
+      const t = Date.now(), b = gxWoCall_(path, query, true);
+      if (b === null) { L.push('Not found (404 answer of the API).'); return null; }
+      const rows = gxWoRows_(b), one = !rows && (b.result || b.data);
+      L.push('Top level: ' + Object.keys(b).join(', ') + ' · ' + (Date.now() - t) + ' ms · paging ' + JSON.stringify(gxWoPaging_(b)) + ' · ' + (rows ? rows.length + ' rows' : one ? 'one object' : 'empty'));
+      const first = rows ? rows[0] : one;
+      if (first && typeof first === 'object') { L.push('Fields:'); gxTrkShape_(first, L, '', 0); }
+      return { rows: rows || (one ? [one] : []), body: b };
+    } catch (e) { L.push('ERROR: ' + (e.message || e)); return null; }
+  };
+  const counts = function (rows, re) {
+    const t = {};
+    rows.forEach(function (o) { const w = function (x, pre, d) { Object.keys(x).forEach(function (k) { const v = x[k]; if (v && typeof v === 'object' && !Array.isArray(v) && d < 3) return w(v, pre + k + '.', d + 1); const p = pre + k; if (re.test(p) && (typeof v === 'boolean' || (typeof v === 'string' && v.length < 30))) { t[p] = t[p] || {}; t[p][v] = (t[p][v] || 0) + 1; } }); }; w(o, '', 0); });
+    Object.keys(t).forEach(function (p) { if (Object.keys(t[p]).length <= 12) L.push('Values of ' + p + ': ' + JSON.stringify(t[p])); });
+  };
+  const list = ask('technician-trackings', GX_TRK, 'limit=200');
+  let emp = '';
+  if (list) {
+    const rows = list.rows, nz = gxTrkNormalize_(rows, map, now);
+    L.push('Understood: ' + nz.rows.length + ' technicians of ' + rows.length + ' rows; left out ' + JSON.stringify(nz.bad));
+    const b = { 'under 2 min': 0, '2-5 min': 0, '5-10 min': 0, '10-60 min': 0, '1-12 h': 0, 'older': 0 };
+    nz.rows.forEach(function (r) { const m = (now - r[4]) / 60000; b[m < 2 ? 'under 2 min' : m < 5 ? '2-5 min' : m < 10 ? '5-10 min' : m < 60 ? '10-60 min' : m < 720 ? '1-12 h' : 'older']++; });
+    L.push('Age of the last position: ' + JSON.stringify(b));
+    L.push('With speed: ' + nz.rows.filter(function (r) { return r[5] != null; }).length + ', with battery: ' + nz.rows.filter(function (r) { return r[6] != null; }).length + ', name differs from employee id: ' + nz.rows.filter(function (r) { return r[1] !== r[0]; }).length);
+    const off = {}; nz.rows.forEach(function (r) { const k = r[7] || '(empty)'; off[k] = (off[k] || 0) + 1; }); L.push('Office: ' + JSON.stringify(off));
+    counts(rows, /status|state|enabled|type\.code|type\.name$/i);
+    L.push(nz.issues.length ? 'PROBLEMS: ' + nz.issues.join(' ') : 'OK: positions can be used.');
+    emp = nz.rows.length ? nz.rows[0][0] : rows.length ? gxTrkPick_(rows[0], 'emp', map) : '';
+  }
+  if (emp) ask('technician-trackings/:employeeId', GX_TRK + '/' + encodeURIComponent(emp), '');
+  const day = Utilities.formatDate(new Date(now), 'Asia/Makassar', 'dd/MM/yyyy'), was = Utilities.formatDate(new Date(now - 86400000), 'Asia/Makassar', 'dd/MM/yyyy');
+  const arr = ask('arrivals', GX_TRK + '/arrivals', 'fromDate=' + was + '&toDate=' + day + '&typeCodes=WWR');
+  if (arr) counts(arr.rows, /status|state|arriv.*type|type\.code/i);
+  const set = ask('settings', GX_TRK + '/settings', 'trackingEnabled=true&page=1&companyOfficeIds=1');
+  if (set) counts(set.rows, /enabled|status|interval|radius|unit/i);
+  // Do the names of the tracker equal the technician names of the work orders?
+  try {
+    const wo = gxWoReadOpen_(gxWoFetch_, gxWoMap_(), GX_WO_BUDGET, gxWoSince_()), norm = function (s) { return String(s).replace(/\s+/g, ' ').trim().toLowerCase(); };
+    const names = {}; wo.raw.forEach(function (o) { const t = gxWoTech_(o, gxWoMap_()); if (t) names[norm(t)] = true; });
+    const ids = {}; wo.raw.forEach(function (o) { const e = gxWoText_(gxWoAt_(o, 'technician.employeeId')); if (e) ids[e] = true; });
+    const tr = list ? gxTrkNormalize_(list.rows, map, now).rows : [];
+    L.push('', '== match with work orders', 'Technicians with open work: ' + Object.keys(names).length + '; found in the tracker by name ' + tr.filter(function (r) { return names[norm(r[1])]; }).length + ', by employee id ' + tr.filter(function (r) { return ids[r[0]]; }).length);
+  } catch (e) { L.push('Match with work orders not tested: ' + (e.message || e)); }
+  L.push('', 'Source now: ' + (gxTrkOn_() ? 'GX One tracker' : 'Traccar'));
+  Logger.log(L.join('\n'));
+}

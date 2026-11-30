@@ -127,6 +127,23 @@ class Demo {
   }
 }
 
+/* ---------- GX One tracker ----------
+   Rows [employee id, name, lat, lng, time, speed, battery, office] as devices. Without a speed from the tracker it is
+   worked out from the previous position; until there is one the technician counts as moving (20 km/h), so a first
+   position near a customer is never taken for a visit. */
+export function gxDevices(rows, prev) {
+  const was = new Map((prev || []).map(d => [d.uniqueId, d]));
+  return rows.map(([emp, name, lat, lng, t, speed, battery, office]) => {
+    const p = was.get(emp);
+    let v = speed;
+    if (v == null) {
+      if (p && p.last === t) v = p.speed;
+      else { const dt = p && p.last ? (t - p.last) / 1000 : 0; v = dt >= 5 && dt <= 900 ? dist(p.lat, p.lng, lat, lng) / dt * 3.6 : 20; }
+    }
+    return { id: 'gx:' + emp, uniqueId: emp, name, src: 'gxone', last: t, lat, lng, speed: Math.round(v * 10) / 10, battery: battery == null ? null : Math.round(battery), branch: office };
+  });
+}
+
 /* ---------- store ---------- */
 export class TrackStore {
   // opts.wait: hold off until applyShared() hands over the settings shared on the proxy.
@@ -137,7 +154,7 @@ export class TrackStore {
   subscribe(f) { this.subs.add(f); return () => this.subs.delete(f); }
   emit() { this.subs.forEach(f => f()); }
   setMap(m) { if (!m || this.map === m) return; this.map = m; this.cidIdx = null; if (this.cfg.mode === 'demo' || !this.started) this.restart(); }
-  saveConfig(c) { this.cfg = { ...DEFAULTS, ...c }; localStorage.setItem(KEY, JSON.stringify(this.cfg)); this.restart(); }
+  saveConfig(c) { if (this.cfg.mode === 'gxone') return; this.cfg = { ...DEFAULTS, ...c }; localStorage.setItem(KEY, JSON.stringify(this.cfg)); this.restart(); }
   restart() { this.stop(); this.cache.clear(); this.devices = []; this.start(); }
   // Settings shared by an admin for every screen. mode 'none' = no live tracking set up: no demo, no technicians.
   applyShared(c, why) { this.waiting = false; this.shared = true; this.noneWhy = why || ''; this.cfg = { ...DEFAULTS, ...(c || { mode: 'none' }) }; this.restart(); }
@@ -154,6 +171,12 @@ export class TrackStore {
       tick(); this.timer = setInterval(tick, 5000);
       return;
     }
+    if (c.mode === 'gxone') {
+      this.gxFail = 0;
+      this.link = { state: 'connecting', msg: 'Connecting to the GX One tracker', src: 'GX One tracker', reconnects: 0 }; this.emit();
+      this.gxPoll(); this.poll = setInterval(() => this.gxPoll(), 30000);
+      return;
+    }
     if (!c.enabled) { this.link = { state: 'off', msg: 'Live link is switched off in Tracking setup' }; this.emit(); return; }
     if (!c.server || !c.token) { this.link = { state: 'error', msg: 'Server URL and service-user token are required — fill them in Tracking setup' }; this.emit(); return; }
     this.connect();
@@ -163,6 +186,26 @@ export class TrackStore {
     clearInterval(this.timer); clearInterval(this.poll); clearTimeout(this.retry); clearTimeout(this.wsRetry);
     if (this.ws) { this.ws.onclose = null; this.ws.close(); this.ws = null; }
     this.demo = null;
+  }
+  // One snapshot of the GX One tracker from the proxy. Three failures in a row (or no new answer for 5 minutes) count as
+  // not reachable, so automatic check-in and the alarms stop instead of working on old positions.
+  async gxPoll() {
+    if (this.gxBusy) return;
+    this.gxBusy = true;
+    try {
+      const r = await this.D.gxTrackGet();
+      if (this.cfg.mode !== 'gxone') return;
+      if (!r.on) throw new Error('the GX One tracker is switched off on the proxy');
+      if (!r.rows) throw new Error(r.problem || 'no positions yet');
+      this.devices = this.status(gxDevices(r.rows, this.devices));
+      if (r.problem && Date.now() - r.at > 5 * 60000) throw new Error(r.problem);
+      this.gxFail = 0;
+      this.link = { ...this.link, state: 'polling', src: 'GX One tracker', msg: 'GX One tracker · every 30 s', since: this.link.since || Date.now(), lastMsg: Date.now() };
+    } catch (e) {
+      this.gxFail = (this.gxFail || 0) + 1;
+      this.devices = this.status(this.devices);
+      if (this.gxFail >= 3 || !this.devices.length) this.link = { ...this.link, state: 'error', src: 'GX One tracker', msg: e.message };
+    } finally { this.gxBusy = false; this.emit(); }
   }
   status(list) {
     const now = Date.now(), s = this.cfg.staleMin * 60e3, o = this.cfg.offlineMin * 60e3;

@@ -101,6 +101,8 @@ function doGet(e) {
   if (!user) return gxJson_({ error: 'UNAUTHORIZED' });
   if (p.action === 'ids') return gxIdsGet_(user, p);
   if (p.action === 'track') return gxTrackGet_(user);
+  // Technician positions from the GX One tracker (track.gs).
+  if (p.action === 'gxtrack') return typeof gxTrkGet_ === 'function' ? gxTrkGet_(user) : gxJson_({ gxtrack: { on: false } });
   // Live work orders from GX One (wo.gs). Without that file the dashboard keeps reading the CSV files.
   if (p.action === 'wo') return typeof gxWoGet_ === 'function' ? gxWoGet_(user, p) : gxJson_({ wo: { mode: 'off' } });
   if (p.action === 'csvls') return gxCsvList_(user, p);
@@ -302,6 +304,8 @@ function gxIdsPost_(user, req) {
 const GX_TRACK_MENUS = ['map', 'dispatch', 'dispatchWcm', 'settings'];
 function gxTrackGet_(user) {
   if (user.role !== 'admin' && !(user.menus || []).some(m => GX_TRACK_MENUS.indexOf(m) !== -1)) return gxJson_({ error: 'UNAUTHORIZED' });
+  // GX One tracker switched on: no Traccar connection (nor its token) is handed out.
+  if (typeof gxTrkOn_ === 'function' && gxTrkOn_()) return gxJson_({ track: { mode: 'gxone' } });
   let t = null;
   try { t = JSON.parse(gxProps_().getProperty('GX_TRACK') || 'null'); } catch (e) {}
   return gxJson_({ track: t });

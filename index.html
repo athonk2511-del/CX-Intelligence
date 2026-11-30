@@ -281,7 +281,7 @@ class Component extends DCLogic {
     window.addEventListener('keydown', this.onUndoKey);
     document.addEventListener('fullscreenchange', this.onFsChange);
     try {
-      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-11-30i'), import('./gxcharts-v2.js?v=2026-11-27a')]);
+      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-01b'), import('./gxcharts-v2.js?v=2026-11-27a')]);
       this.D = D; this.charts = C.makeCharts(React); this.PAL = C.PALETTE;
       D.setSheetUrl(this.props.sheetUrl);
       if (D.onCsvProgress) this.offCsv = D.onCsvProgress(ev => this.onCsvBatch(ev));
@@ -1584,7 +1584,7 @@ class Component extends DCLogic {
   ensureDispatch() {
     if (this.DSPS || this.dspLoading) return;
     this.dspLoading = true;
-    Promise.all([import('./gxdispatch.js?v=2026-12-01a'), import('./gxmap.js?v=2026-12-01a')]).then(([X, M]) => {
+    Promise.all([import('./gxdispatch.js?v=2026-12-01b'), import('./gxmap.js?v=2026-12-01a')]).then(([X, M]) => {
       this.GM = this.GM || M;
       const mk = type => {
         const d = X.createDispatch({ React, map: M, type, palette: Component.TEAM_PAL, onChange: () => this.setState(s => ({ dspTick: s.dspTick + 1 })) });
@@ -1628,9 +1628,9 @@ class Component extends DCLogic {
     this.DSP.dataAt = (m && m.loadedAt) || this._mapAt || (this._mapAt = Date.now());
     const T = this.track, L = T && T.link;
     const trackLine = !T || !L ? ['muted', 'Loading technician tracking…']
-      : L.state === 'live' || L.state === 'polling' ? ['good', 'Live from Traccar · ' + T.devices.filter(d => d.state === 'online').length + ' of ' + T.devices.length + ' technicians online']
+      : L.state === 'live' || L.state === 'polling' ? ['good', 'Live from ' + (L.src || 'Traccar') + ' · ' + T.devices.filter(d => d.state === 'online').length + ' of ' + T.devices.length + ' technicians online']
       : L.state === 'demo' ? ['warn', 'Simulated technicians (demo), not real positions. Set a live Traccar server in Tracking setup.']
-      : L.state === 'error' ? ['bad', 'Traccar not reachable: ' + (L.msg || 'error')]
+      : L.state === 'error' ? ['bad', (L.src || 'Traccar') + ' not reachable: ' + (L.msg || 'error')]
       : ['muted', L.msg || 'Tracking off'];
     const sh = this.trackShare;
     if (this.isAdmin() && sh && sh.state !== 'ok' && sh.msg) trackLine[1] += ' · ' + sh.msg;
@@ -1796,7 +1796,7 @@ class Component extends DCLogic {
     if (this.track) { if (this.state.data.map) this.track.setMap(this.state.data.map); return; }
     if (this.trackLoading) return;
     this.trackLoading = true;
-    import('./gxtrack.js?v=2026-10-24b').then(TK => {
+    import('./gxtrack.js?v=2026-12-01b').then(TK => {
       const shared = !!(this.D && this.D.trackGet), admin = this.isAdmin();
       this.TK = TK; this.track = new TK.TrackStore(this.D, { wait: shared || !admin });
       this.track.subscribe(() => this.setState({ trkTick: Date.now() }));
@@ -1806,6 +1806,7 @@ class Component extends DCLogic {
       const T = this.track, live = c => !!(c && c.mode === 'live' && c.server && c.token);
       const share = (state, msg) => { this.trackShare = { state, msg }; this.forceUpdate(); };
       (shared ? this.D.trackGet() : Promise.reject(new Error('this dashboard has no proxy'))).then(sh => {
+        if (sh && sh.mode === 'gxone') { share('ok', 'Tracker internal GX One (diatur di Apps Script, TRACKER_SETUP.md). Pengaturan Traccar di halaman ini tidak dipakai.'); return T.applyShared(sh); }
         if (live(sh)) { share('ok', 'Shared with every user: ' + sh.server); return T.applyShared(sh); }
         if (admin && live(T.cfg)) { T.applyShared(T.cfg); return this.shareTrack(T.cfg); }
         share(admin ? 'warn' : 'none', admin ? 'Nothing shared: this screen has no live Traccar server either. Set it in Tracking setup.' : '');
@@ -1821,6 +1822,7 @@ class Component extends DCLogic {
   // Admin: put this screen's live Traccar connection on the proxy for every user.
   shareTrack(cfg) {
     const c = cfg || (this.track && this.track.cfg);
+    if (this.track && this.track.cfg.mode === 'gxone') return Promise.resolve();
     if (!c || c.mode !== 'live' || !c.server || !c.token) { this.trackShare = { state: 'warn', msg: 'Nothing to share: set a live Traccar server and token first.' }; this.forceUpdate(); return Promise.resolve(); }
     this.trackShare = { state: 'busy', msg: 'Sharing with every user…' }; this.forceUpdate();
     return this.D.trackPut(c).then(() => { this.trackShare = { state: 'ok', msg: 'Shared with every user: ' + c.server }; this.forceUpdate(); })
@@ -2055,6 +2057,7 @@ class Component extends DCLogic {
       e('span', null, e('strong', { style: { fontWeight: 600 } }, strong), ' — ' + rest));
     const msg = this.state.tMsg;
     const save = () => {
+      if (T.cfg.mode === 'gxone') { this.setState({ tDraft: null, tMsg: { ok: false, text: 'IDS memakai tracker internal GX One, jadi pengaturan Traccar tidak disimpan. Untuk kembali ke Traccar, kosongkan GX_TRACK_SOURCE di Apps Script.' } }); return; }
       T.saveConfig(dr);
       this.setState({ tDraft: null, tMsg: { ok: true, text: dr.mode === 'demo' ? 'Saved. Demo data is running on this screen only; other users see no technicians until a live server is set.' : 'Saved. Connecting to ' + dr.server + '…' } });
       if (this.D.trackPut && this.isAdmin() && dr.mode === 'live') this.shareTrack(T.cfg);

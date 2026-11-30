@@ -1919,6 +1919,14 @@ export async function trackGet() {
   if (out.error) throw new Error(out.error === 'UNAUTHORIZED' ? 'this access key may not read the tracking settings' : out.error);
   return out.track || null;
 }
+// Positions from the GX One tracker (apps-script/track.gs): { on, at, rows, problem }.
+export async function gxTrackGet() {
+  const k = readKey(); if (!useProxy() || !k) throw new Error('not connected to the proxy');
+  const res = await fetch(`${PROXY_URL}?action=gxtrack&key=${encodeURIComponent(k)}`);
+  let j = null; try { j = JSON.parse(await res.text()); } catch (e) {}
+  if (!j || !j.gxtrack) throw new Error(j && j.error ? (j.error === 'UNAUTHORIZED' ? 'this access key may not read the tracker' : j.error) : 'the proxy did not answer');
+  return j.gxtrack;
+}
 export async function trackPut(cfg) {
   const k = readKey();
   const res = await fetch(PROXY_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'track', key: k, cfg }) });

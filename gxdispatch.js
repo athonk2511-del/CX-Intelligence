@@ -239,16 +239,24 @@ class Dispatch {
   // The tracker of team i, or null.
   trackerOf(i) {
     const L = this.devs(); if (!L) return null;
-    return L.find(d => this.teamOfDevice(d) === i) || null;
+    const mine = L.filter(d => this.teamOfDevice(d) === i); if (mine.length < 2) return mine[0] || null;
+    // Several technicians in one team (GX One tracker): the first linked one with a fresh position.
+    const at = d => { const k = this.techNames(i).map(techKey).indexOf(techKey(d.name)); return k < 0 ? 99 : k; }, fresh = d => d.lat != null && d.last && Date.now() - d.last <= 10 * 60000;
+    mine.sort((a, b) => at(a) - at(b)); return mine.find(fresh) || mine[0];
   }
   devLabel(d) { return d.name + (d.uniqueId ? ' (' + d.uniqueId + ')' : '') + ' · ' + (d.state || 'offline'); }
   // Tracker choice for a team in Teams & crew: a list of the live Traccar devices; typed ID when tracking is not live.
+  gxTracker() { const L = this.devs(); return !!(L && L.some(d => d.src === 'gxone')); }
   trackerField(e, cr, upd, d, n, tx, nDet) {
+    if (this.gxTracker()) {
+      const names = String(cr.gx || '').split(',').map(techKey).filter(Boolean), mine = this.devs().filter(v => names.includes(techKey(v.name)));
+      return [e('span', { key: 'gxt', style: { font: SANS, color: mine.some(v => v.state === 'online') ? C.good : C.muted } }, !names.length ? 'pilih teknisi GX One' : mine.length ? mine.map(v => v.name + ' · ' + v.state).join(', ') : 'teknisi ini tidak ada di tracker GX One')];
+    }
     const L = this.devs(), cur = String(cr.app || '');
     if (!L || !L.length) return [e('input', { key: 'cap', type: 'text', defaultValue: cur, placeholder: 'Traccar device identifier', 'aria-label': 'Team ' + (n + 1) + ' tracker', onBlur: ev => upd({ app: ev.target.value.trim() }), style: { ...tx, width: 190 } }),
       e('span', { key: 'capn', style: { font: SANS, color: C.muted } }, 'live tracking off: type the identifier')];
     const opts = [e('option', { key: '', value: '' }, 'No tracker')].concat(L.map(x => e('option', { key: 'd' + x.id, value: String(x.uniqueId || x.id) }, this.devLabel(x))));
-    if (cur && !L.some(x => String(x.uniqueId || x.id) === cur || String(x.id) === cur)) opts.push(e('option', { key: 'old', value: cur }, cur + ' · not found in Traccar'));
+    if (cur && !L.some(x => String(x.uniqueId || x.id) === cur || String(x.id) === cur)) opts.push(e('option', { key: 'old', value: cur }, cur + ' · tidak ditemukan di tracker'));
     const dup = cur && (d.crew || []).some((x, k) => k !== n && k < (nDet || Math.round(+d.teams || 1)) && x && String(x.app || '') === cur);
     return [e('select', { key: 'cap', value: cur, 'aria-label': 'Team ' + (n + 1) + ' tracker', onChange: ev => upd({ app: ev.target.value }), style: { padding: '4px 6px', border: '1px solid ' + (dup ? C.bad : C.line), borderRadius: 3, background: C.white, color: C.ink, font: SANS, maxWidth: 280 } }, ...opts),
       dup ? e('span', { key: 'capd', style: { font: SANS, color: C.bad } }, 'also used by another team') : null];
@@ -415,7 +423,7 @@ class Dispatch {
   // stay as set by hand for the rest of the day). The manual tracker choice in Team details always stays available.
   autoTag(P) {
     const R = Math.max(0, +this.st.cfg.ciM || 0), L = this.devs(), J = this._J, day = this.today();
-    if (!R || !L || this.readOnly || !P || P.date !== day || !J) return;
+    if (!R || !L || this.readOnly || !P || P.date !== day || !J || this.gxTracker()) return;   // GX One: the phone belongs to the technician, not to a team
     const TA = P.trkAuto || (P.trkAuto = {}), PIN = P.trkPin || {}, pinT = (PIN.t || {}), pinD = (PIN.d || {});
     const seen = this._tagSeen || (this._tagSeen = {}), done = [];
     const targets = [];
@@ -778,6 +786,7 @@ class Dispatch {
   // The team a live Traccar device belongs to: the crew App ID equals the device identifier (or its Traccar id),
   // or the device name equals the team name.
   teamOfDevice(d) {
+    if (d.src === 'gxone') { const t = this.techMap(this.teamCount()).get(techKey(d.name)); return t == null ? -1 : t; }
     const uid = String(d.uniqueId == null ? '' : d.uniqueId).trim(), nm = String(d.name || '').trim().toLowerCase();
     const n = this.teamCount();
     // The assigned identifier wins over a device name that happens to equal a team name.
@@ -1204,11 +1213,12 @@ class Dispatch {
   techList() {
     const n = new Map(), J = this._J;
     if (J) J.list.forEach(j => { if (j.tech && !j.fin) { const k = techKey(j.tech), x = n.get(k) || { name: j.tech, n: 0 }; x.n++; n.set(k, x); } });
+    if (this.gxTracker()) this.devs().forEach(v => { const k = techKey(v.name); if (k && !n.has(k)) n.set(k, { name: v.name, n: 0 }); });
     return [...n.entries()].map(([k, x]) => ({ k, ...x })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
   }
   // Team details: the GX One technicians of a team as removable chips, and a list to add one.
   techField(e, cr, upd, d, n, nDet) {
-    if (!this.isLive()) return [];
+    if (!this.isLive() && !this.gxTracker()) return [];
     const mine = String(cr.gx || '').split(',').map(x => x.trim()).filter(Boolean), used = new Map();
     (d.crew || []).slice(0, nDet).forEach((c, i) => String((c && c.gx) || '').split(',').forEach(x => { const k = techKey(x); if (k && i !== n) used.set(k, i); }));
     const have = new Set(mine.map(techKey)), opts = this.techList().filter(t => !have.has(t.k) && !used.has(t.k));
@@ -3060,7 +3070,7 @@ class Dispatch {
     const clock = t => { const d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
     const lastT = () => { const c = L.last && L.last[this.type]; return c ? ' · perubahan terakhir ' + clock(c.at) + ': ' + [c.add ? c.add + ' baru' : '', c.done ? c.done + ' selesai' : '', c.upd ? c.upd + ' berubah' : ''].filter(Boolean).join(', ') : ' · belum ada perubahan sejak layar dibuka'; };
     if (L.mode === 'live') {
-      const nT = this._ctx.P ? this._ctx.P.teams.length : this.teamCount(), tm = this.techMap(nT), un = this.techList().filter(t => !tm.has(t.k));
+      const nT = this._ctx.P ? this._ctx.P.teams.length : this.teamCount(), tm = this.techMap(nT), un = this.techList().filter(t => t.n && !tm.has(t.k));
       const tw = this.readOnly || !un.length ? '' : 'Teknisi GX One yang belum dihubungkan ke team: ' + un.slice(0, 6).map(t => t.name + ' (' + t.n + ')').join(', ') + (un.length > 6 ? ', dan ' + (un.length - 6) + ' lainnya' : '') + '. WO-nya tetap dibagi IDS. Hubungkan di Teams & crew.';
       const min = Math.floor((Date.now() - L.at) / 60000), nm = m.woNoMap ? m.woNoMap[this.type] : { loc: m.woNoCust ? m.woNoCust[this.type] : 0, st: {} }, nst = Object.keys(nm.st), nc = nm.loc + nst.reduce((a, k) => a + nm.st[k], 0), down = !!L.problem || min >= 5;
       return e('div', { key: 'wl' },

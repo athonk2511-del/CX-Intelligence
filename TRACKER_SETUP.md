@@ -1,0 +1,39 @@
+# Tracker internal GX One untuk IDS
+
+IDS membaca posisi teknisi dari API GX One lewat proxy Apps Script (`track.gs`), menggantikan Traccar. Token yang dipakai sama dengan WO (`GX_WO_TOKEN`). Posisi diperbarui sekitar 30 detik sekali.
+
+Traccar tetap dipakai sampai `GX_TRACK_SOURCE` diisi `gxone`. Pengaturan Traccar tidak dihapus.
+
+## 1. Pasang
+
+1. Upload isi zip ke repo (dan server dashboard).
+2. Apps Script: **+ → Script**, nama `track`, tempel isi `apps-script/track.gs`. Ganti isi `Roles.gs` dengan `apps-script/roles.gs`. `WO.gs` harus versi 30 November (berisi `gxWoTech_`).
+3. Pilih file **track**, fungsi **gxTrackTest** → **Run**. Salin seluruh log. Log tidak memuat nama, employee ID, atau koordinat.
+4. **Jangan lanjut ke langkah 2 sebelum log diperiksa.**
+
+## 2. Aktifkan
+
+1. **Deploy → Manage deployments → Edit → New version → Deploy.**
+2. Hubungkan team ke teknisi di **Teams & crew → Teknisi GX One**, di IDS WWR dan WCM. Tracker mengikuti teknisi itu; identifier Traccar tidak dipakai.
+3. Script property `GX_TRACK_SOURCE` = `gxone`.
+4. Reload semua layar. Di **Info & legenda** harus muncul **Live from GX One tracker**.
+
+Kembali ke Traccar: kosongkan `GX_TRACK_SOURCE`, lalu reload semua layar.
+
+## Perbedaan dengan Traccar
+
+- Team punya tracker lewat teknisi yang dihubungkan. Pemasangan tracker otomatis (AUTO) mati, karena HP melekat pada teknisi.
+- Kalau API tidak mengirim kecepatan, IDS menghitungnya dari dua posisi terakhir. Posisi pertama dianggap masih bergerak, supaya teknisi yang lewat tidak langsung check-in.
+- Posisi yang lebih tua dari 10 menit tidak dipakai untuk auto check-in / check-out, sama seperti sebelumnya. Interval pengiriman aplikasi sebaiknya paling lama 2 menit.
+- Teknisi dengan `trackingEnabled` = false tidak ditampilkan.
+- Kalau GX One tidak bisa dibaca tiga kali berturut-turut, IDS menampilkan **GX One tracker not reachable**, dan auto check-in serta alarm berhenti sampai pulih.
+
+## Pengaturan (Script properties)
+
+| Property | Contoh | Fungsi |
+| --- | --- | --- |
+| `GX_TRACK_SOURCE` | `gxone` | Mengaktifkan tracker GX One |
+| `GX_TRACK_MAP` | `{"time":"lastSeen"}` | Nama field berbeda. Kunci: emp, name, lat, lng, time, speed, battery, office, on |
+| `GX_TRACK_QUERY` | `companyOfficeIds=1` | Filter tambahan daftar posisi |
+
+Endpoint `arrivals`, `settings`, dan riwayat per teknisi belum dipakai; `gxTrackTest` memeriksa isinya.
