@@ -1,4 +1,4 @@
-// VERSI: LIVE6 (2026-12-01)
+// VERSI: LIVE7 (2026-12-01)
 // GlobalXtreme BI — IDS (Intelligence Dispatch System). One instance per work-order type: WWR and WCM run as separate pages.
 // Grid first: open jobs (latest WO per CID, still open) are grouped into fixed grid cells. A busy cell (more than gridMin WO)
 // gets its own anchor team, busy cells ranked by their total job score, then as many teams as it needs. A share of the teams
@@ -1233,6 +1233,15 @@ class Dispatch {
       e('select', { key: 'gxs', value: '', 'aria-label': 'Team ' + (n + 1) + ' GX One technician', onChange: ev => { if (ev.target.value) upd({ gx: mine.concat([ev.target.value]).join(', ') }); }, style: { padding: '4px 6px', border: '1px solid ' + C.line, borderRadius: 3, background: C.white, color: C.ink, font: SANS, maxWidth: 220 } },
         e('option', { value: '' }, mine.length ? '+ teknisi lain' : '+ pilih teknisi'), ...opts.map(t => e('option', { key: t.k, value: t.name.replace(/[,|]/g, ' ') + (t.id ? '|' + t.id : '') }, t.name + ' (' + t.n + ' WO)')))];
   }
+  // Arrival time of GX One against the check-in here (2026-12-01): a comparison only, nothing is changed by it.
+  gxArrival(j) {
+    const a = this._arr && this._arr[String(j.wo).toUpperCase()]; if (!a) return null;
+    const d = new Date(a[0]); if (ymd(d) !== this.today()) return null;
+    const min = d.getHours() * 60 + d.getMinutes(), ci = this.ciOf(j), mt = this.st.meta[j.key] || {}, at = 'Tiba menurut GX One ' + hm(min) + (a[1] != null ? ' (' + a[1] + ' m dari lokasi)' : '');
+    if (ci == null) return mt.stat === 'checkout' ? { ok: true, t: at } : this.nowMin() - min < 10 ? null : { ok: false, t: at + ', belum check-in di IDS' };
+    const diff = Math.round(ci - min);
+    return Math.abs(diff) <= 15 ? { ok: true, t: at + ', sesuai check-in' } : { ok: false, t: at + ', check-in IDS ' + hm(ci) + ' (' + Math.abs(diff) + ' menit lebih ' + (diff > 0 ? 'lambat' : 'awal') + ')' };
+  }
   // Finished in GX One (Closed, or Checked Out in the technician app): checked out in the plan for everyone. Done once per
   // WO, so a dispatcher can still set it back by hand. A check-out the plan already has (tracker, dispatcher) is kept.
   autoGx(P) {
@@ -2133,6 +2142,7 @@ class Dispatch {
         if (co != null) f.push(['good', 'Checked out ' + hm(co) + (ciT != null ? ' · ' + Math.round(co - ciT) + ' min on site' : '') + (ciM.coAuto ? ' · automatic, tracker ' + ciM.coAuto.dev + ' ' + ciM.coAuto.m + ' m away at ' + ciM.coAuto.kmh + ' km/h' : '') + (Math.abs(dv) < 1 ? ', as projected' : ', ' + Math.abs(dv) + ' min ' + (dv < 0 ? 'earlier' : 'later') + ' than projected')]);
         if (co != null && ciT == null) f.push(['warn', 'Check-in time missing: type the arrival time']);
         const gx = P.date === this.today() ? this.gxCheck(j) : null; if (gx) f.push([gx.ok ? 'good' : 'warn', gx.t]);
+        const ga = P.date === this.today() ? this.gxArrival(j) : null; if (ga) f.push([ga.ok ? 'good' : 'warn', ga.t]);
         if (j.tech && !j.fin) { const tt = tmap.find(j.tech, j.techId); f.push(tt != null && tt !== ti ? ['warn', 'Teknisi GX One: ' + j.tech + ' (' + this.tn(tt) + ')'] : [tt === ti ? 'good' : 'info', 'Teknisi GX One: ' + j.tech + (tt == null ? ' (belum dihubungkan ke team)' : '')]); }
         const un = ciM.coUndo;
         if (un && co == null && ciT != null) f.push(['warn', 'Back on site since ' + hm(un.back) + ' after leaving ' + hm(un.left) + ' (tracker ' + un.m + ' m away): check for a problem']);
@@ -2641,7 +2651,7 @@ class Dispatch {
     // Work orders could not be read from the CSV files: show nothing rather than plan from partial data, which would
     // remove work orders from the shared plan for everyone.
     if (ctx.dataProblem) return note('Work orders not loaded', 'The work-order files could not be read on this screen, so the board is hidden to keep the shared plan safe. ' + ctx.dataProblem + ' Reload the page; if this stays, ask the dashboard admin.', C.bad || '#D9483B');
-    this._devs = ctx.devices || null;
+    this._devs = ctx.devices || null; this._arr = ctx.arrivals || {};
     const P = this.plan(m, bi, J, B);
     if (!P && this.stale) {
       const old = this.st.plans[m.branches[bi]] || {}, nJob = (old.teams || []).flat().length, nMan = Object.keys(old.manual || {}).length;
@@ -2957,7 +2967,7 @@ class Dispatch {
     return J.list.filter(j => !inPlan.has(j.key)).map(j => ({ j, ...this.heldWhy(P, j) }));
   }
   heldBox(e, P) {
-    const V = P && P.date === this.today() && !this.stale ? P.teams.flatMap((ids, i) => ids.map(k => { const j = this._J.by.get(k), g = j && this.gxCheck(j); return g && !g.ok ? { j, i, g } : null; })).filter(Boolean) : [];
+    const V = P && P.date === this.today() && !this.stale ? P.teams.flatMap((ids, i) => ids.map(k => { const j = this._J.by.get(k), g = j && this.gxCheck(j), a = j && this.gxArrival(j), bad = [g, a].filter(x => x && !x.ok); return bad.length ? { j, i, g: { t: bad.map(x => x.t).join('. ') } } : null; })).filter(Boolean) : [];
     const L = this.heldList(P); if (!L.length && !V.length) return null;
     const ro = this.readOnly, open = !!this.ui.heldOpen;
     const btn = (key, label, onClick, solid) => e('button', { key, type: 'button', onClick, style: { padding: '3px 9px', border: '1px solid ' + C.warn, borderRadius: 3, background: solid ? C.warn : C.white, color: solid ? '#FFFFFF' : C.warn, font: "600 11.5px 'Inter',system-ui,sans-serif", cursor: 'pointer', whiteSpace: 'nowrap' } }, label);
@@ -3226,7 +3236,7 @@ class Dispatch {
     if (ctx.dataProblem) return note('The work-order files could not be read on this screen. ' + ctx.dataProblem, C.bad);
     const J = this._J = this.jobs(m, bi), BS = this._BS = this.bases(m, bi, J), B = BS[0];
     this.ensureRoad(J, B);
-    this._devs = ctx.devices || null;
+    this._devs = ctx.devices || null; this._arr = ctx.arrivals || {};
     const P0 = this.st.plans[name], today = this.today();
     if (!P0 || !Array.isArray(P0.home)) return note('No ' + this.type + ' plan for ' + name + ' yet. The board fills as soon as a dispatcher opens the planner.');
     if (P0.date < today) return note('The last ' + this.type + ' plan for ' + name + ' is dated ' + this.fmtDay(P0.date) + '. The board fills as soon as a dispatcher confirms today\u2019s plan.');

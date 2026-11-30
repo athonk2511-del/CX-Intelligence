@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-01 d (IDS: jam tiba GX One)
+
+### Added
+
+- **Jam tiba menurut GX One** sebagai pembanding check-in, di kartu WO dan panel VALIDASI GX ONE. Tidak mengubah status, urutan, atau ETA. Aktif bersama tracker GX One.
+
 ## 2026-12-01 c (IDS: teknisi GX One lewat employee ID)
 
 ### Changed

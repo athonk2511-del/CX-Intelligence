@@ -1584,7 +1584,7 @@ class Component extends DCLogic {
   ensureDispatch() {
     if (this.DSPS || this.dspLoading) return;
     this.dspLoading = true;
-    Promise.all([import('./gxdispatch.js?v=2026-12-01c'), import('./gxmap.js?v=2026-12-01a')]).then(([X, M]) => {
+    Promise.all([import('./gxdispatch.js?v=2026-12-01d'), import('./gxmap.js?v=2026-12-01a')]).then(([X, M]) => {
       this.GM = this.GM || M;
       const mk = type => {
         const d = X.createDispatch({ React, map: M, type, palette: Component.TEAM_PAL, onChange: () => this.setState(s => ({ dspTick: s.dspTick + 1 })) });
@@ -1638,7 +1638,7 @@ class Component extends DCLogic {
     const dataProblem = m && m.woProblem ? m.woProblem : null;
     // Real Traccar devices only (never the demo): used to assign trackers to teams and for automatic check-in.
     const liveDevices = T && L && (L.state === 'live' || L.state === 'polling') ? T.devices : null;
-    return this.idsLayout(this.DSP.view(m, { host: this, mapBox, full, hideF, hostBi: this.mapBranchIdx(m), trackLine, dataProblem, devices: liveDevices }), pane, wide);
+    return this.idsLayout(this.DSP.view(m, { host: this, mapBox, full, hideF, hostBi: this.mapBranchIdx(m), trackLine, dataProblem, devices: liveDevices, arrivals: liveDevices ? T.arrivals : null }), pane, wide);
   }
 
   /* IDS page layout: Board (work orders only), Map (large map) or Side by side (map stays put, the board scrolls).
@@ -1684,7 +1684,7 @@ class Component extends DCLogic {
     this.DSP.dataAt = (m && m.loadedAt) || this._mapAt || (this._mapAt = Date.now());
     const T = this.track, L = T && T.link;
     const liveDevices = T && L && (L.state === 'live' || L.state === 'polling') ? T.devices : null;
-    return this.DSP.arrivals(m, { host: this, hostBi: this.mapBranchIdx(m), dataProblem: m && m.woProblem ? m.woProblem : null, devices: liveDevices });
+    return this.DSP.arrivals(m, { host: this, hostBi: this.mapBranchIdx(m), dataProblem: m && m.woProblem ? m.woProblem : null, devices: liveDevices, arrivals: liveDevices ? T.arrivals : null });
   }
 
   mapView(m) {
@@ -1796,7 +1796,7 @@ class Component extends DCLogic {
     if (this.track) { if (this.state.data.map) this.track.setMap(this.state.data.map); return; }
     if (this.trackLoading) return;
     this.trackLoading = true;
-    import('./gxtrack.js?v=2026-12-01c').then(TK => {
+    import('./gxtrack.js?v=2026-12-01d').then(TK => {
       const shared = !!(this.D && this.D.trackGet), admin = this.isAdmin();
       this.TK = TK; this.track = new TK.TrackStore(this.D, { wait: shared || !admin });
       this.track.subscribe(() => this.setState({ trkTick: Date.now() }));

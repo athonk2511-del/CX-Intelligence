@@ -1,4 +1,4 @@
-/* VERSI: LIVE6 (2026-12-01) */
+/* VERSI: LIVE7 (2026-12-01) */
 /* CX Intelligence — technician positions from the GX One tracker for the IDS, instead of Traccar.
  *
  * Add this file to the proxy project (+ → Script, name it "track"). It uses gxWoCall_ and GX_WO_TOKEN of wo.gs.
@@ -57,7 +57,7 @@ function gxTrkTime_(o, spot, map) {
   return NaN;
 }
 // Newest usable position per technician: [employee id, name, lat, lng, time ms, speed km/h or null, battery or null, office,
-// has work (open work orders or an arrival today)].
+// has work (open work orders or an arrival today), number of arrivals].
 function gxTrkNormalize_(raw, map, now) {
   const by = {}, bad = { emp: 0, xy: 0, time: 0, future: 0, off: 0 };
   raw.forEach(function (o) {
@@ -71,7 +71,7 @@ function gxTrkNormalize_(raw, map, now) {
     if (t > now + 5 * 60000) { bad.future++; return; }
     if (by[emp] && by[emp][4] >= t) return;
     const num = function (k) { const s = gxTrkPick_(spot, k, map) || gxTrkPick_(o, k, map); return s !== '' && isFinite(+s) ? +s : null; };
-    by[emp] = [emp, gxTrkPick_(o, 'name', map) || emp, xy[0], xy[1], t, num('speed'), num('battery'), gxTrkPick_(o, 'office', map), (num('jobs') || 0) + (num('came') || 0) > 0];
+    by[emp] = [emp, gxTrkPick_(o, 'name', map) || emp, xy[0], xy[1], t, num('speed'), num('battery'), gxTrkPick_(o, 'office', map), (num('jobs') || 0) + (num('came') || 0) > 0, num('came') || 0];
   });
   const rows = Object.keys(by).sort().map(function (k) { return by[k]; }), issues = [];
   if (!raw.length) issues.push('The tracker answered no technician.');
@@ -89,6 +89,28 @@ function gxTrkLinked_(cfgs) {
   const out = {};
   cfgs.forEach(function (c) { ((c && c.crew) || []).forEach(function (x) { String((x && x.gx) || '').split(',').forEach(function (y) { const id = (y.split('|')[1] || '').trim().toLowerCase(); if (id) out[id] = true; }); }); });
   return out;
+}
+// Arrival times per work order, from /technician-trackings/<employee id>. A technician is asked only when the number of
+// arrivals changed since the last time, a few per read. st = { day, n: { employee id: count }, a: { WO: [ms, metres, employee id] } }
+// of today; one(employee id) answers that technician's rows.
+const GX_TRK_ARR = 5;
+function gxTrkArrivals_(rows, st, now, one) {
+  const day = Math.floor((now + 28800000) / 86400000), day0 = day * 86400000 - 28800000;
+  if (!st || st.day !== day) st = { day: day, n: {}, a: {} };
+  let asked = 0;
+  rows.forEach(function (r) {
+    if (!r[9] || st.n[r[0]] === r[9] || asked >= GX_TRK_ARR) return;
+    asked++;
+    let list; try { list = one(r[0]); } catch (e) { return; }      // asked again at the next read
+    list.forEach(function (o) {
+      const wo = gxWoText_(gxWoAt_(o, 'number')).toUpperCase(), t = gxTrkMs_(gxWoText_(gxWoAt_(o, 'arrival.arrivedAt'))), m = gxWoText_(gxWoAt_(o, 'arrival.distanceMeters'));
+      if (!/^(WWR|WCM)-/.test(wo) || !(t >= day0) || t > now + 5 * 60000) return;
+      const was = st.a[wo];
+      if (!was || t < was[0]) st.a[wo] = [t, m !== '' && isFinite(+m) ? Math.round(+m) : null, r[0]];      // first arrival of the day
+    });
+    st.n[r[0]] = r[9];
+  });
+  return st;
 }
 // Every page of one list. call(path, query) answers a parsed body.
 function gxTrkPages_(call, path, query, max) {
@@ -120,11 +142,18 @@ function gxTrkGet_(user) {
       const nz = gxTrkNormalize_(all.raw, map, Date.now());
       if (nz.issues.length) throw new Error(nz.issues.join(' '));
       s = { at: Date.now(), rows: gxTrkNeeded_(nz.rows, gxTrkLinked_(['WWR', 'WCM'].map(function (t) { return gxIdsLoad_(t).cfg; }))) };
+      // Arrivals never stop the positions: when they fail, the positions are answered without them.
+      try {
+        let st = null; try { st = JSON.parse(c.get('gxtrk_arr') || 'null'); } catch (e) {}
+        st = gxTrkArrivals_(nz.rows, st, Date.now(), function (emp) { const b = gxWoCall_(GX_TRK + '/' + encodeURIComponent(emp), '', true); return b ? gxWoRows_(b) || [] : []; });
+        c.put('gxtrk_arr', JSON.stringify(st), 21600);
+        s.arr = st.a;
+      } catch (e) { s.arr = {}; }
       c.put('gxtrk', JSON.stringify(s), 900);
     } catch (e) { problem = String(e.message || e).slice(0, 300); c.put('gxtrk_err', problem, 30); }
     finally { c.remove('gxtrk_busy'); }
   }
-  return gxJson_({ gxtrack: { on: true, at: s ? s.at : 0, rows: s ? s.rows : null, problem: problem || null } });
+  return gxJson_({ gxtrack: { on: true, at: s ? s.at : 0, rows: s ? s.rows : null, arr: s && s.arr || {}, problem: problem || null } });
 }
 
 /* ---------- run by hand in the editor ----------

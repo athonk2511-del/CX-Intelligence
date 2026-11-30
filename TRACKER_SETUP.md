@@ -7,7 +7,7 @@ Traccar tetap dipakai sampai `GX_TRACK_SOURCE` diisi `gxone`. Pengaturan Traccar
 ## 1. Pasang
 
 1. Upload isi zip ke repo (dan server dashboard).
-2. Apps Script: **+ → Script**, nama `track`, tempel isi `apps-script/track.gs`. Ganti isi `Roles.gs` dan `WO.gs` dengan versi terbaru. Baris pertama ketiga file harus menyebut versi yang sama, misalnya `VERSI: LIVE6`.
+2. Apps Script: **+ → Script**, nama `track`, tempel isi `apps-script/track.gs`. Ganti isi `Roles.gs` dan `WO.gs` dengan versi terbaru. Baris pertama tiap file menyebut versinya: `WO.gs` dan `Roles.gs` LIVE6, `track.gs` LIVE7.
 3. Pilih file **track**, fungsi **gxTrackTest** → **Run**. Salin seluruh log. Log tidak memuat nama, employee ID, atau koordinat.
 4. **Jangan lanjut ke langkah 2 sebelum log diperiksa.**
 
@@ -37,4 +37,11 @@ Kembali ke Traccar: kosongkan `GX_TRACK_SOURCE`, lalu reload semua layar.
 | `GX_TRACK_MAP` | `{"time":"lastSeen"}` | Nama field berbeda. Kunci: emp, name, lat, lng, time, speed, battery, office, on |
 | `GX_TRACK_QUERY` | `companyOfficeIds=1` | Filter tambahan daftar posisi |
 
-Endpoint `arrivals`, `settings`, dan riwayat per teknisi belum dipakai; `gxTrackTest` memeriksa isinya.
+## Jam tiba sebagai pembanding check-in
+
+- Jam tiba per WO (`arrival.arrivedAt`) dibaca dari `/technician-trackings/:employeeId`, hanya saat jumlah kedatangan teknisi itu berubah dan paling banyak 5 teknisi per pembacaan. Setelah cache kosong, semua jam tiba terkumpul dalam beberapa menit.
+- Kartu WO menampilkan jam tiba dan jaraknya. Selisih sampai 15 menit dianggap **sesuai**. Selisih lebih besar, atau sudah tiba lebih dari 10 menit tapi belum check-in di IDS, masuk panel **VALIDASI GX ONE**.
+- Hanya pembanding: status, urutan, dan ETA tidak berubah.
+- Hanya berlaku kalau `GX_TRACK_SOURCE` = `gxone`.
+
+Endpoint `arrivals` (menjawab 404 pada 30 November) dan `settings` belum dipakai; `gxTrackTest` memeriksa isinya.

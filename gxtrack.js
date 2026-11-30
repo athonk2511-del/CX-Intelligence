@@ -1,4 +1,4 @@
-// VERSI: LIVE6 (2026-12-01)
+// VERSI: LIVE7 (2026-12-01)
 // GlobalXtreme BI — field technician tracking. Reads a Traccar server (REST + WebSocket)
 // or, in demo mode, simulates technicians driving to real customer locations.
 const KEY = 'gx.traccar.v1';
@@ -174,7 +174,7 @@ export class TrackStore {
       return;
     }
     if (c.mode === 'gxone') {
-      this.gxFail = 0;
+      this.gxFail = 0; this.arrivals = {};
       this.link = { state: 'connecting', msg: 'Connecting to the GX One tracker', src: 'GX One tracker', reconnects: 0 }; this.emit();
       this.gxPoll(); this.poll = setInterval(() => this.gxPoll(), 30000);
       return;
@@ -200,6 +200,7 @@ export class TrackStore {
       if (!r.on) throw new Error('the GX One tracker is switched off on the proxy');
       if (!r.rows) throw new Error(r.problem || 'no positions yet');
       this.devices = this.status(gxDevices(r.rows, this.devices));
+      this.arrivals = r.arr || {};
       if (r.problem && Date.now() - r.at > 5 * 60000) throw new Error(r.problem);
       this.gxFail = 0;
       this.link = { ...this.link, state: 'polling', src: 'GX One tracker', msg: 'GX One tracker · every 30 s', since: this.link.since || Date.now(), lastMsg: Date.now() };
