@@ -39,6 +39,7 @@ const GX_WO_PATHS = {
   dow: ['date_of_work', 'workDate', 'date'],
   report: ['report.status', 'latest_report_status'],
   updated: ['updatedAt', 'updated_at'],
+  tech: ['technician.fullName', 'technician_captain', 'technician.name'],
   lat: ['latitude', 'lat'],
   lng: ['longitude', 'lng'],
   uid: ['service_location_id', 'serviceLocation.locationId'],
@@ -233,8 +234,8 @@ function gxWoConfirm_(old, rows, one, since, at) {
 function gxWoDone_(st) { return st === 'Closed' || st === 'Cancelled' || st === 'Checked Out'; }
 // Work orders the IDS uses: [wo, cid, status, created, priority, category, solution, date of work, branch, finished at
 // (ms, 0 when not finished), latest report status, latitude, longitude,
-// user id, customer name, area, product, variant, account status]. The customer columns are what the IDS showed from the
-// customer file before; phone, address, notes and technician never leave the proxy.
+// user id, customer name, area, product, variant, account status, technician]. The customer columns are what the IDS showed
+// from the customer file before; the technician is the one assigned in GX One. Phone, address and notes never leave the proxy.
 function gxWoNormalize_(raw, map) {
   const rows = [], bad = { status: {}, cid: 0, created: 0, wo: 0, prio: {}, noPrio: 0, noCat: 0, xy: 0, acct: {} }, n = { WWR: 0, WCM: 0 };
   raw.forEach(function (o) {
@@ -258,7 +259,7 @@ function gxWoNormalize_(raw, map) {
       if (!ca && !so) bad.noCat++;
     }
     rows.push([wo, cid, st, cr, pr, ca, so, gxWoPick_(o, 'dow', map), gxWoPick_(o, 'branch', map), open ? 0 : gxWoMs_(gxWoPick_(o, 'updated', map)) || 0, gxWoPick_(o, 'report', map),
-      xy ? xy[0] : null, xy ? xy[1] : null, gxWoPick_(o, 'uid', map), gxWoPick_(o, 'name', map), gxWoPick_(o, 'area', map), gxWoPick_(o, 'product', map), gxWoPick_(o, 'variant', map), acct]);
+      xy ? xy[0] : null, xy ? xy[1] : null, gxWoPick_(o, 'uid', map), gxWoPick_(o, 'name', map), gxWoPick_(o, 'area', map), gxWoPick_(o, 'product', map), gxWoPick_(o, 'variant', map), acct, gxWoPick_(o, 'tech', map)]);
   });
   rows.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
   const issues = [], open = n.WWR + n.WCM;
@@ -465,6 +466,17 @@ function gxWoTest() {
       L.push('Search by ' + x[0] + ': ' + (r.rows.some(function (y) { return y[0] === one[0]; }) ? 'OK' : 'the work order of the list was NOT FOUND') + ', rows ' + r.rows.length + (r.unread ? ', not readable ' + r.unread : ''));
     } catch (e) { L.push('Search by ' + x[0] + ': ' + (e.message || e)); }
   });
+  // Who is assigned: how many work orders have a technician, and how they spread. Names are shown as T1, T2, ...
+  const tq = {}, tn = {};
+  all.raw.forEach(function (o) {
+    const k = gxWoPick_(o, 'wo', map).slice(0, 3) + ' ' + gxWoPick_(o, 'status', map) + ' / ' + gxWoPick_(o, 'report', map), t = gxWoPick_(o, 'tech', map), x = tq[k] || (tq[k] = [0, 0]);
+    x[0]++; if (t) { x[1]++; tn[t] = (tn[t] || 0) + 1; }
+  });
+  L.push('Technician filled (type, status / report): ' + Object.keys(tq).sort().map(function (k) { return k + ': ' + tq[k][1] + ' of ' + tq[k][0]; }).join('; '));
+  const tv = Object.keys(tn).map(function (k) { return tn[k]; }).sort(function (a, b) { return b - a; });
+  L.push('Different technicians: ' + tv.length + '; work orders each: ' + tv.slice(0, 40).map(function (n, i) { return 'T' + (i + 1) + ' ' + n; }).join(', '));
+  const td = {}; all.raw.forEach(function (o) { const v = o.technician, f = v === null || v === undefined ? 'empty' : Array.isArray(v) ? 'list' : typeof v; td[f] = (td[f] || 0) + 1; });
+  L.push('Form of technician: ' + JSON.stringify(td));
   const acc = {}; all.raw.forEach(function (o) { const v = gxWoPick_(o, 'acct', map) || '(empty)'; acc[v] = (acc[v] || 0) + 1; });
   L.push('Account status of all open work orders: ' + JSON.stringify(acc));
   L.push('Without usable coordinates: ' + nz.rows.filter(function (r) { return r[11] == null; }).length + ' of ' + nz.rows.length + '; without name: ' + nz.rows.filter(function (r) { return !r[14]; }).length);

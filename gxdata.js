@@ -385,11 +385,11 @@ const woState = st => st === 'Closed' || st === 'Checked Out' ? 2 : st === 'Open
 // Latest work order per CID from a snapshot, in the shape of loadWiredown. Cancelled ones are left out, as with the CSV.
 export function woLiveMaps(rows) {
   const out = { WWR: new Map(), WCM: new Map(), all: new Map(), fin: new Map() };
-  (rows || []).forEach(([wo, cid, st, cr, pr, ca, so, dw, brn, fin]) => {
+  (rows || []).forEach(([wo, cid, st, cr, pr, ca, so, dw, brn, fin, , , , , , , , , , tech]) => {
     const ty = wo.slice(0, 3), by = out[ty]; if (!by) return;
     out.all.set(wo, st);
     if (st === 'Cancelled') return;
-    const x = { state: woState(st), wo, raw: st, t: woTime(cr), n: 1, prio: pr || '', cat: ca || '', prob: so || '', pend: st === 'Pending', br: brn || '', live: true, cid, fin: +fin || 0 };
+    const x = { state: woState(st), wo, raw: st, t: woTime(cr), n: 1, prio: pr || '', cat: ca || '', prob: so || '', pend: st === 'Pending', br: brn || '', live: true, cid, fin: +fin || 0, tech: tech || '' };
     if (x.state === 2 && x.fin) out.fin.set(wo, x);
     const e = by.get(cid);
     if (!e) { by.set(cid, x); return; }
@@ -424,7 +424,7 @@ export function woChanges(old, rows) {
   const fin = st => st === 'Closed' || st === 'Cancelled' || st === 'Checked Out';
   (rows || []).forEach(r => {
     const o = out[r[0].slice(0, 3)], w = was.get(r[0]); was.delete(r[0]); if (!o) return;
-    if (!w) { if (!fin(r[2])) o.add++; } else if (fin(r[2]) && !fin(w[2])) o.done++; else if (r[2] !== w[2] || (r[10] || '') !== (w[10] || '') || r[4] !== w[4] || r[5] !== w[5]) o.upd++;
+    if (!w) { if (!fin(r[2])) o.add++; } else if (fin(r[2]) && !fin(w[2])) o.done++; else if (r[2] !== w[2] || (r[10] || '') !== (w[10] || '') || r[4] !== w[4] || r[5] !== w[5] || (r[19] || '') !== (w[19] || '')) o.upd++;
   });
   was.forEach(w => { const o = out[w[0].slice(0, 3)]; if (o && !fin(w[2])) o.done++; });
   return out;

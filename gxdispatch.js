@@ -106,6 +106,9 @@ const IDLE_T = { stop: 'berhenti lama', hub: 'kembali ke kantor', long: 'terlalu
 const IDLE_REASONS = ['Sudah dihubungi, lanjut ke WO berikutnya', 'Ambil material / peralatan', 'Kendaraan bermasalah', 'Menunggu pelanggan / akses lokasi', 'Pekerjaan memang rumit', 'Istirahat / makan', 'Cuaca / hujan', 'Diminta atasan / tugas lain', 'Tidak bisa dihubungi', 'Lainnya'];   // "BARU": WO from a later WO file upload, not checked yet
 const hm = m => { m = Math.round(m); return pad(Math.floor(m / 60)) + ':' + pad(m % 60); };
 const dh = m => { m = Math.max(0, Math.round(m)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + pad(m % 60) + ' m'; };
+// A technician's name for comparing (case and spaces do not matter) and as a short mark in the shared plan.
+const techKey = s => String(s || '').replace(/,/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+const techHash = s => { let h = 7; for (const c of techKey(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h.toString(36); };
 const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
 const fmtN = v => Math.round(v).toLocaleString('en-US');
 const nf1 = v => (Math.round(v * 10) / 10).toFixed(1);
@@ -978,7 +981,7 @@ class Dispatch {
       if (cat === OTHER) skipped.unknown++;
       const j = { key: String(w.wo || (this.type + '-' + m.cid[i])), i, type: this.type, wo: w.wo || '—', cid: String(m.cid[i]), uid: m.uid[i] || '', name: m.name[i] || '', area: m.area ? m.area[i] || '' : '',
         lat: m.lat[i], lng: m.lng[i], t: w.t || 0, raw: w.raw || '', prog: state === 1, cat, prob: w.prob || w.cat || '', prio: w.prio || '', noPrio: !tier, tier: tier || 'Normal',
-        pend, forced: !!fz };
+        pend, forced: !!fz, tech: w.tech || '' };
       const c = this.M.cellOf(j.lat, j.lng, cfg.gridKm * 1000);
       j.cell = { c: c[0], r: c[1], key: c[0] + ',' + c[1] };
       if ((this.st.meta[j.key] || {}).cx) { cx.push(j); continue; }
@@ -1004,7 +1007,7 @@ class Dispatch {
         const w = m.woFin.get(k), i = ix.get(String(w.cid)); if (i == null || in_.has(k) || (this.st.meta[k] || {}).cx) return;
         const tier = tierOf(w.prio), c = this.M.cellOf(m.lat[i], m.lng[i], cfg.gridKm * 1000);
         list.push({ key: k, i, type: this.type, wo: w.wo, cid: String(m.cid[i]), uid: m.uid[i] || '', name: m.name[i] || '', area: m.area ? m.area[i] || '' : '', lat: m.lat[i], lng: m.lng[i], t: w.t || 0, raw: w.raw || '',
-          prog: false, cat: this.catOf(w.cat, w.prob), prob: w.prob || w.cat || '', prio: w.prio || '', noPrio: !tier, tier: tier || 'Normal', pend: false, forced: false, fin: w.fin, cell: { c: c[0], r: c[1], key: c[0] + ',' + c[1] } });
+          prog: false, cat: this.catOf(w.cat, w.prob), prob: w.prob || w.cat || '', prio: w.prio || '', noPrio: !tier, tier: tier || 'Normal', pend: false, forced: false, fin: w.fin, tech: w.tech || '', cell: { c: c[0], r: c[1], key: c[0] + ',' + c[1] } });
       });
     }
     const v = { list, by: new Map(list.map(j => [j.key, j])), skipped, cx, cxBy: new Map(cx.map(j => [j.key, j])) };
@@ -1133,6 +1136,64 @@ class Dispatch {
       return { ok: false, what: 'ci', t: 'Check-in belum sesuai GX One (' + rep + ')' };
     }
     return inn && !j.pend ? { ok: false, what: 'no', t: 'GX One: Checked In, tracker belum mendeteksi' } : null;
+  }
+  /* ---------- technician assigned in GX One (2026-11-30) ----------
+     A team is linked to one or more GX One technicians in Team details. A work order assigned to one of them joins that
+     team. Applied once per assignment (P.gxT remembers it), so a dispatcher can move the WO afterwards; a new technician
+     in GX One moves it again. Nothing happens for technicians that are not linked. */
+  techNames(i) { return String(this.crew(i).gx || '').split(',').map(x => x.trim()).filter(Boolean); }
+  techMap(nT) {
+    const m = new Map();
+    for (let i = 0; i < nT; i++) this.techNames(i).forEach(x => { const k = techKey(x); if (k && !m.has(k)) m.set(k, i); });
+    return m;
+  }
+  // The team a WO belongs to by its GX One technician, null when it has none, is not linked, or must not be moved.
+  techTeam(P, j, map) {
+    if (!j || !j.tech || j.fin || j.pend || j.noLoc || !this.isLive() || (P.doneK && P.doneK[j.key])) return null;
+    const i = (map || this.techMap(P.teams.length)).get(techKey(j.tech));
+    return i == null || i >= P.teams.length ? null : i;
+  }
+  techPut(P, i, j) {
+    P.teams[i].push(j.key); delete P.why[j.key];
+    (P.gxT || (P.gxT = {}))[j.key] = techHash(j.tech);
+    if (!P.home[i] && j.cell.c != null) { P.home[i] = j.cell.key; P.tb[i] = this.hubOf(i); if (P.role) P.role[i] = 'floater'; }
+  }
+  autoTech(P) {
+    if (this.readOnly || !P || !this.isLive() || P.date < this.today()) return;
+    const J = this._J, map = this.techMap(P.teams.length), G = P.gxT || (P.gxT = {}), mv = [];
+    let dirty = false;
+    Object.keys(G).forEach(k => { const j = J.by.get(k); if (!j || !j.tech) { delete G[k]; dirty = true; } });
+    if (map.size) J.list.slice().sort(this.cmp).forEach(j => {
+      const k = j.key, i = this.techTeam(P, j, map); if (i == null || G[k] === techHash(j.tech)) return;
+      const cur = P.teams.findIndex(t => t.includes(k)), nx = P.next.includes(k);
+      if ((cur < 0 && !nx) || (cur >= 0 && this.locked(j)) || (nx && P.why[k] === 'customer')) return;
+      if (cur === i) { G[k] = techHash(j.tech); dirty = true; return; }
+      P.teams = P.teams.map(t => t.filter(x => x !== k)); P.next = P.next.filter(x => x !== k);
+      this.techPut(P, i, j);
+      mv.push(j.wo + ' → ' + this.tn(i) + ' (' + j.tech + ', dari ' + (cur >= 0 ? this.tn(cur) : 'H+1') + ')');
+    });
+    if (mv.length) {
+      P.teams.forEach((t, i) => { if (!t.length) { P.home[i] = null; if (P.role) P.role[i] = null; } });
+      this.changed('Teknisi GX One: ' + mv.length + ' WO ditempatkan ke team teknisinya: ' + mv.slice(0, 15).join(', ') + (mv.length > 15 ? ', …' : '') + '.');
+    } else if (dirty) this.save();
+  }
+  // Technicians of this branch's open work orders, with how many each has.
+  techList() {
+    const n = new Map(), J = this._J;
+    if (J) J.list.forEach(j => { if (j.tech && !j.fin) { const k = techKey(j.tech), x = n.get(k) || { name: j.tech, n: 0 }; x.n++; n.set(k, x); } });
+    return [...n.entries()].map(([k, x]) => ({ k, ...x })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  }
+  // Team details: the GX One technicians of a team as removable chips, and a list to add one.
+  techField(e, cr, upd, d, n, nDet) {
+    if (!this.isLive()) return [];
+    const mine = String(cr.gx || '').split(',').map(x => x.trim()).filter(Boolean), used = new Map();
+    (d.crew || []).slice(0, nDet).forEach((c, i) => String((c && c.gx) || '').split(',').forEach(x => { const k = techKey(x); if (k && i !== n) used.set(k, i); }));
+    const have = new Set(mine.map(techKey)), opts = this.techList().filter(t => !have.has(t.k) && !used.has(t.k));
+    return [e('span', { key: 'gxl', style: { font: SANS, color: C.muted } }, 'Teknisi GX One'),
+      ...mine.map((x, i) => e('span', { key: 'gx' + i, style: { display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 7px', borderRadius: 3, background: used.has(techKey(x)) ? C.badBg : C.soft, color: used.has(techKey(x)) ? C.bad : C.ink, font: SANS } }, x,
+        e('button', { type: 'button', 'aria-label': 'Lepas ' + x, onClick: () => upd({ gx: mine.filter((y, q) => q !== i).join(', ') }), style: { border: 0, padding: 0, background: 'none', color: 'inherit', cursor: 'pointer', font: SANS } }, '×'))),
+      e('select', { key: 'gxs', value: '', 'aria-label': 'Team ' + (n + 1) + ' GX One technician', onChange: ev => { if (ev.target.value) upd({ gx: mine.concat([ev.target.value]).join(', ') }); }, style: { padding: '4px 6px', border: '1px solid ' + C.line, borderRadius: 3, background: C.white, color: C.ink, font: SANS, maxWidth: 220 } },
+        e('option', { value: '' }, mine.length ? '+ teknisi lain' : '+ pilih teknisi'), ...opts.map(t => e('option', { key: t.k, value: t.name.replace(/,/g, ' ') }, t.name + ' (' + t.n + ' WO)')))];
   }
   // Finished in GX One (Closed, or Checked Out in the technician app): checked out in the plan for everyone. Done once per
   // WO, so a dispatcher can still set it back by hand. A check-out the plan already has (tracker, dispatcher) is kept.
@@ -1765,6 +1826,10 @@ class Dispatch {
     }));
     const hold = (keepLocked ? P.next || [] : []).filter(k => oldWhy[k] === 'customer' && J.by.has(k) && !placed.has(k));
     hold.forEach(k => placed.add(k));
+    // Assigned in GX One: straight into the technician's team, before anything else is planned.
+    P.gxT = {};
+    const tmap = this.isLive() ? this.techMap(nT) : new Map();
+    if (tmap.size) J.list.slice().sort(this.cmp).forEach(j => { if (placed.has(j.key)) return; const i = this.techTeam(P, j, tmap); if (i == null) return; placed.add(j.key); this.techPut(P, i, j); });
     const side = J.list.filter(j => (j.pend || j.noLoc) && !placed.has(j.key)).map(j => j.key);   // Pending / no location: H+1
     side.forEach(k => placed.add(k));
     const CX = this.clusters(J.list.filter(j => !placed.has(j.key)), B);
@@ -1863,13 +1928,15 @@ class Dispatch {
   // Walk a route in order. A job not yet started that no longer fits the working day is dropped; started jobs always stay.
   fitRoute(P, i, ids) {
     const s = this.fresh(i, P, this.tbase(P, i)), drop = [];
-    ids.forEach(k => { const j = this._J.by.get(k); if (!j) return; const f = this.fit(s, j); if (this.locked(j) || this.ok(f)) this.put(s, j, f); else drop.push(k); });
+    ids.forEach(k => { const j = this._J.by.get(k); if (!j) return; const f = this.fit(s, j); if (this.locked(j) || (P.gxT && P.gxT[k]) || this.ok(f)) this.put(s, j, f); else drop.push(k); });
     return { keep: s.ids, drop };
   }
   // A work order that appears during the day joins the anchor team of its own cell, then one in a neighbouring cell (ring),
   // then a floater, then a free team. It always joins the end of the route (urgent VIP too), so the schedule already
   // given to the field is not disturbed.
   place(P, j, B) {
+    // Assigned in GX One: its technician's team, also when the day is full (the board flags it).
+    const gt = this.techTeam(P, j); if (gt != null && (P.gxT || {})[j.key] !== techHash(j.tech)) { this.techPut(P, gt, j); return true; }
     const cfg = this.st.cfg, J = this._J;
     let best = null;
     P.teams.forEach((ids, i) => {
@@ -2010,7 +2077,7 @@ class Dispatch {
   calc(P, B) {
     const cfg = this.st.cfg, J = this._J;
     let hops = 0, roadHops = 0;
-    const manual = Object.keys(P.manual || {}).length > 0;
+    const manual = Object.keys(P.manual || {}).length > 0, tmap = this.isLive() ? this.techMap(P.teams.length) : new Map();
     const T = P.teams.map((ids, ti) => {
       const hints = manual ? this.nearHint(P, ti, ids) : {};
       let t = this.tstart(ti), pos = this.tbase(P, ti), work = 0, trav = 0, dist = 0;
@@ -2028,6 +2095,7 @@ class Dispatch {
         if (co != null) f.push(['good', 'Checked out ' + hm(co) + (ciT != null ? ' · ' + Math.round(co - ciT) + ' min on site' : '') + (ciM.coAuto ? ' · automatic, tracker ' + ciM.coAuto.dev + ' ' + ciM.coAuto.m + ' m away at ' + ciM.coAuto.kmh + ' km/h' : '') + (Math.abs(dv) < 1 ? ', as projected' : ', ' + Math.abs(dv) + ' min ' + (dv < 0 ? 'earlier' : 'later') + ' than projected')]);
         if (co != null && ciT == null) f.push(['warn', 'Check-in time missing: type the arrival time']);
         const gx = P.date === this.today() ? this.gxCheck(j) : null; if (gx) f.push([gx.ok ? 'good' : 'warn', gx.t]);
+        if (j.tech && !j.fin) { const tt = tmap.get(techKey(j.tech)); f.push(tt != null && tt !== ti ? ['warn', 'Teknisi GX One: ' + j.tech + ' (' + this.tn(tt) + ')'] : [tt === ti ? 'good' : 'info', 'Teknisi GX One: ' + j.tech + (tt == null ? ' (belum dihubungkan ke team)' : '')]); }
         const un = ciM.coUndo;
         if (un && co == null && ciT != null) f.push(['warn', 'Back on site since ' + hm(un.back) + ' after leaving ' + hm(un.left) + ' (tracker ' + un.m + ' m away): check for a problem']);
         else if (un && co != null) f.push(['warn', 'Left at ' + hm(un.left) + ', came back ' + hm(un.back) + ', then finished']);
@@ -2563,7 +2631,7 @@ class Dispatch {
     }
     // The midday rebalance is offered, never run by itself: the dispatchers' schedule only changes when they choose.
     const rebDue = !this.readOnly && cfg.rebOn && P.date === this.today() && P.reb !== P.date && !P.prov && this.nowMin() >= cfg.rebAt;
-    if (this.active) { this.autoGx(P); this.autoTag(P); this.autoMass(P); this.autoCheckout(P); this.autoCheckin(P); this.idleCheck(P); }
+    if (this.active) { this.autoGx(P); this.autoTech(P); this.autoTag(P); this.autoMass(P); this.autoCheckout(P); this.autoCheckin(P); this.idleCheck(P); }
     const T = this.calc(P, B);
     this.etaPublish(P, T);
     this.ensureRoutes(P, B);
@@ -2966,9 +3034,12 @@ class Dispatch {
     const clock = t => { const d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
     const lastT = () => { const c = L.last && L.last[this.type]; return c ? ' · perubahan terakhir ' + clock(c.at) + ': ' + [c.add ? c.add + ' baru' : '', c.done ? c.done + ' selesai' : '', c.upd ? c.upd + ' berubah' : ''].filter(Boolean).join(', ') : ' · belum ada perubahan sejak layar dibuka'; };
     if (L.mode === 'live') {
+      const nT = this._ctx.P ? this._ctx.P.teams.length : this.teamCount(), tm = this.techMap(nT), un = this.techList().filter(t => !tm.has(t.k));
+      const tw = this.readOnly || !un.length ? '' : 'Teknisi GX One yang belum dihubungkan ke team: ' + un.slice(0, 6).map(t => t.name + ' (' + t.n + ')').join(', ') + (un.length > 6 ? ', dan ' + (un.length - 6) + ' lainnya' : '') + '. WO-nya tetap dibagi IDS. Hubungkan di Teams & crew.';
       const min = Math.floor((Date.now() - L.at) / 60000), nm = m.woNoMap ? m.woNoMap[this.type] : { loc: m.woNoCust ? m.woNoCust[this.type] : 0, st: {} }, nst = Object.keys(nm.st), nc = nm.loc + nst.reduce((a, k) => a + nm.st[k], 0), down = !!L.problem || min >= 5;
       return e('div', { key: 'wl' },
         line('a', down ? C.bad : C.good, down ? '● DATA LIVE TERPUTUS. IDS memakai data GX One terakhir, jam ' + clock(L.at) + ' (' + min + ' menit lalu). ' + (L.problem || 'Belum ada data baru.') : '● LIVE dari GX One · diperbarui ' + clock(L.at) + (L.counts ? ' · ' + L.counts[this.type] + ' WO ' + this.type + ' open' : '') + lastT()),
+        tw ? line('t', C.warn, tw) : null,
         nc ? line('b', C.warn, nc + ' WO ' + this.type + ' open tidak otomatis masuk (semua cabang): ' + [nm.loc ? nm.loc + ' tanpa koordinat di GX One' : ''].concat(nst.map(k => nm.st[k] + ' status akun ' + k)).filter(Boolean).join(', ') + '. Cari CID atau nomor WO-nya, lalu klik Masukkan ke IDS.') : null);
     }
     if (this.limited) return null;
@@ -3609,6 +3680,7 @@ class Dispatch {
             style: { ...tx, width: 170, font: "600 12px 'Inter',system-ui,sans-serif" } }),
           lab('Tracker', 'ca' + n),
           ...this.trackerField(e, cr, upd, d, n, tx, nDet),
+          ...this.techField(e, cr, upd, d, n, nDet),
           (a => a && String(cr.app || '') === a.dev ? e('span', { key: 'tga', style: { font: SANS, color: C.good } }, 'AUTO ' + hm((t => t.getHours() * 60 + t.getMinutes())(new Date(a.at))) + ' · ' + a.wo) : null)(this.autoTagOf(Pn, n)),
           (w => w ? e('span', { key: 'wa', style: { font: SANS, color: C.muted } }, 'Working area: ' + w.name + ' (' + w.n + '/' + w.total + ')') : null)(this.workArea(Pn, n)),
         ], 'det' + n);
@@ -3635,7 +3707,7 @@ class Dispatch {
       e('span', { style: { font: "600 12.5px 'Inter',system-ui,sans-serif", color: C.ink } }, title),
       e('span', { style: { font: SANS, color: color || C.muted } }, note));
     const detBlock = [
-      head('h1', '1 · Team details (name and tracker)', 'Safe to change at any time. Saving does not change any ETA, team or order of the schedule. ' + nDet + ' teams: follows the number of teams in charge today. A tracker that parks at a team\u2019s first WO (or a WO it is checked in at) is given to that team automatically (AUTO); correct it here if it is wrong.', C.good),
+      head('h1', '1 · Team details (name, tracker' + (this.isLive() ? ', teknisi GX One)' : ')'), (this.isLive() ? 'Teknisi GX One: WO yang ditugaskan ke teknisi itu masuk ke team ini. Menyimpan hubungan baru langsung memindahkan WO-nya. ' : '') + 'Name and tracker are safe to change at any time: saving them does not change any ETA, team or order of the schedule. ' + nDet + ' teams: follows the number of teams in charge today. A tracker that parks at a team\u2019s first WO (or a WO it is checked in at) is given to that team automatically (AUTO); correct it here if it is wrong.', C.good),
       ...detailRows,
       row('', [btn('sd', 'Save team details', () => this.saveDetails(), true, dDirty ? null : { opacity: 0.6 }),
         e('span', { key: 'sdn', style: { font: SANS, color: dDirty ? C.warn : C.muted } }, dDirty ? 'Unsaved team details.' : 'No unsaved team details.')], 'sdr'),
@@ -3787,7 +3859,7 @@ class Dispatch {
     return keys;
   }
   // Team details = names and trackers. Saved on their own, straight into the shared settings; the planning draft stays.
-  detailPick(c, n) { return { names: Array.from({ length: n }, (_, i) => String(((c.names || [])[i]) == null ? '' : c.names[i]).trim()), apps: Array.from({ length: n }, (_, i) => String((((c.crew || [])[i]) || {}).app || '')) }; }
+  detailPick(c, n) { return { names: Array.from({ length: n }, (_, i) => String(((c.names || [])[i]) == null ? '' : c.names[i]).trim()), apps: Array.from({ length: n }, (_, i) => String((((c.crew || [])[i]) || {}).app || '')), gx: Array.from({ length: n }, (_, i) => String((((c.crew || [])[i]) || {}).gx || '')) }; }
   detailsDirty() {
     const d = this.ui.draft; if (!d) return false;
     const n = Math.max(1, Math.round(+d.teams || 1), this.teamCount());
@@ -3798,10 +3870,12 @@ class Dispatch {
     const c = this.st.cfg, n = Math.max(1, Math.round(+d.teams || 1), this.teamCount()), pick = this.detailPick(d, n);
     const names = (c.names || []).slice(), crew = (c.crew || []).slice();
     const base = JSON.parse(this.ui.base || '{}'), bNames = (base.names || []).slice(), bCrew = (base.crew || []).slice(), bPick = this.detailPick(base, n);
+    let gxCh = false;
     const day = this.today(), plans = Object.values(this.st.plans || {}).filter(P => P && P.date === day);
     for (let i = 0; i < n; i++) {
       // Only what this person changed is written, so a tracker tagged automatically meanwhile is not undone.
       if (pick.names[i] !== bPick.names[i]) { names[i] = pick.names[i].slice(0, 40); bNames[i] = (d.names || [])[i]; }
+      if (pick.gx[i] !== bPick.gx[i]) { crew[i] = { ...(crew[i] || {}), gx: pick.gx[i].slice(0, 300) }; bCrew[i] = { ...(bCrew[i] || {}), gx: ((d.crew || [])[i] || {}).gx }; gxCh = true; }
       if (pick.apps[i] !== bPick.apps[i]) {
         const was = String((crew[i] || {}).app || '');
         crew[i] = { ...(crew[i] || {}), app: pick.apps[i] };
@@ -3819,6 +3893,7 @@ class Dispatch {
     c.names = names; c.crew = crew;
     base.names = bNames; base.crew = bCrew; this.ui.base = JSON.stringify(base);
     this.keepDraft(); this.ui.saveAt = Date.now();
+    if (gxCh) return this.changed('Team details saved, teknisi GX One diperbarui. WO yang ditugaskan ke teknisi itu masuk ke team-nya.');
     this.changed('Team details saved (names and trackers). ETA times, teams and the order of the schedule were not changed.');
   }
   // Save never re-plans (2026-11-10): names, trackers, hubs, shifts, the number of teams and every planning setting are
@@ -3871,7 +3946,7 @@ class Dispatch {
       maxHop: clean(d.maxHop, 5, 180, DEF.maxHop), ring: Math.round(clean(d.ring, 0, 5, DEF.ring)), ring2: Math.round(clean(d.ring2, 0, 8, DEF.ring2)), hop2: clean(d.hop2, 5, 240, DEF.hop2), homeDetour: clean(d.homeDetour, 0, 120, DEF.homeDetour), nearM: Math.round(clean(d.nearM, 0, 3000, DEF.nearM)), nearDelay: clean(d.nearDelay, 0, 240, DEF.nearDelay), ciM: Math.round(clean(d.ciM, 0, 500, DEF.ciM)), coM: Math.round(clean(d.coM, 0, 2000, DEF.coM)), coKmh: clean(d.coKmh, 3, 60, DEF.coKmh), coMin: clean(d.coMin, 0, 240, DEF.coMin), coBack: clean(d.coBack, 0, 480, DEF.coBack), idleOn: d.idleOn !== false, idleStop: clean(d.idleStop, 10, 240, DEF.idleStop), idleHub: clean(d.idleHub, 5, 240, DEF.idleHub), idleHubLeft: clean(d.idleHubLeft, 0, 480, DEF.idleHubLeft), idleLong: clean(d.idleLong, 10, 480, DEF.idleLong), idleHubM: clean(d.idleHubM, 50, 2000, DEF.idleHubM),
       start: d.start, end: Math.max(d.start + 60, d.end), lastBefore: clean(d.lastBefore, 0, 480, DEF.lastBefore), maxAge: Math.round(clean(d.maxAge, 0, 3650, DEF.maxAge)),
       blocked: d.blocked === true || d.blocked === 'intracity' ? d.blocked : false, prog: !!d.prog, bases: { ...d.bases }, names: (d.names || c.names || []).map(x => String(x == null ? '' : x).trim().slice(0, 40)),
-      crew: (d.crew || []).map(x => x ? { base: Math.max(0, Math.round(+x.base || 0)), start: isFinite(x.start) && x.start !== '' ? +x.start : undefined, end: isFinite(x.end) && x.end !== '' && x.end !== null ? +x.end : undefined, app: x.app || '' } : null),
+      crew: (d.crew || []).map(x => x ? { base: Math.max(0, Math.round(+x.base || 0)), start: isFinite(x.start) && x.start !== '' ? +x.start : undefined, end: isFinite(x.end) && x.end !== '' && x.end !== null ? +x.end : undefined, app: x.app || '', gx: x.gx || '' } : null),
       breakEst: clean(d.breakEst, 5, 240, DEF.breakEst), probEst: clean(d.probEst, 5, 480, DEF.probEst), massH: clean(d.massH, 0.5, 12, DEF.massH), massM: Math.round(clean(d.massM, 0, 2000, DEF.massM)),
       gridMin: Math.round(clean(d.gridMin, 0, 50, DEF.gridMin)), floatPct: clean(d.floatPct, 0, 50, DEF.floatPct),
       lunchAt: clean(d.lunchAt, 0, 1439, DEF.lunchAt), lunchMin: clean(d.lunchMin, 0, 180, DEF.lunchMin), slaB0: clean(d.slaB0, 0, 5000, DEF.slaB0), slaBd: clean(d.slaBd, 0, 5000, DEF.slaBd),

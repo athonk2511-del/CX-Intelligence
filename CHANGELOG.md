@@ -5,6 +5,7 @@
 ### Added
 
 - **IDS bisa membaca WO WWR dan WCM langsung dari API GX One** lewat proxy (`apps-script/wo.gs`), diperbarui setiap sekitar 1 menit di board dan arrivals TV. WO baru masuk plan dengan tanda BARU; WO Closed dan Cancelled keluar dari plan tanpa menunggu upload.
+- **Teknisi GX One**: team dihubungkan ke teknisi di Team details, dan WO yang ditugaskan ke teknisi itu di GX One masuk ke team-nya. Tanpa hubungan, pembagian IDS tidak berubah.
 - **IDS tanpa CSV**: di mode live, IDS dan arrivals TV dibangun hanya dari API WO (koordinat, nama, User ID, area, produk, status akun). Google Drive, file pelanggan, file WO, dan Google sign-in tidak dipakai di halaman IDS.
 - Begitu token dipasang di proxy, IDS langsung live (`GX_WO_MODE` = `off` untuk kembali ke file WO). Layar versi lama yang belum di-reload tidak bisa mengubah plan bersama.
 - **Mode uji (compare), opsional**: IDS tetap memakai file WO, dan admin melihat beda GX One dengan file (jumlah, WO yang hanya ada di satu sisi, beda WO Created, priority, kategori).

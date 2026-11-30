@@ -15,7 +15,7 @@ Alur: GX One → Apps Script (`wo.gs`, satu snapshot sekitar 1 menit untuk semua
 ## 1. Pasang di Apps Script
 
 1. Editor proxy → **+** → **Script** → nama `wo` → tempel seluruh isi `apps-script/wo.gs` → Save.
-2. Ganti isi file `roles` dengan `apps-script/roles.gs` terbaru (hanya bertambah satu baris rute `action=wo`).
+2. Ganti isi file `roles` dengan `apps-script/roles.gs` terbaru.
 3. **Project Settings → Script properties → Add script property**: `GX_WO_TOKEN` = token internal GX One, persis seperti nilai header `Authorization`. Jangan kirim token lewat chat atau simpan di repo.
 
 ## 2. Tes API
@@ -76,6 +76,16 @@ Tombol **Cek langsung di GX One** muncul di kotak pencarian IDS (mode `compare` 
 - Check-in dan check-out tetap dari tracker (atau dispatcher). GX One hanya mencocokkan: kartu menampilkan **sesuai** atau **belum sesuai**, setelah jeda 10 menit. Berlaku di mode `compare` dan `live`.
 - Yang belum sesuai terdaftar di panel **VALIDASI GX ONE**. Posisi WO di rute tidak berubah.
 - Check-out kemarin yang belum Checked Out atau Closed di GX One (mode `live`): kartu **TERTAHAN** tetap di urutan team yang sama, tanpa ETA dan durasi, dan tidak ikut Re-plan. Kartu hilang sendiri setelah GX One Checked Out atau Closed. Kalau ternyata tracker salah, klik **Kembalikan ke plan**.
+
+## Teknisi yang ditugaskan di GX One
+
+- Hubungkan team ke teknisi: **Teams & crew → Team details → Teknisi GX One → Save team details**. Satu team boleh punya beberapa teknisi. IDS WWR dan WCM diatur masing-masing.
+- WO yang ditugaskan ke teknisi itu masuk ke akhir rute team-nya, sekitar 1 sampai 2 menit setelah penugasan di GX One, walaupun jam kerja team sudah penuh.
+- Teknisi diganti di GX One: WO ikut pindah. Teknisi dikosongkan: WO tetap di team terakhir.
+- Dispatcher memindahkan WO di IDS: pilihan itu bertahan sampai teknisinya diganti lagi di GX One, atau sampai Re-plan.
+- Tidak dipindah: WO On the way, Checked in, Checked out, Pending, tanpa lokasi, dan yang diminta pelanggan untuk dijadwal ulang.
+- Teknisi yang belum dihubungkan tampil sebagai peringatan; WO-nya tetap dibagi IDS.
+- Arahnya satu: perubahan team di IDS tidak dikirim ke GX One.
 
 ## Cara memastikan data benar-benar live
 

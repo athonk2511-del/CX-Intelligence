@@ -263,7 +263,8 @@ function gxIdsPost_(user, req) {
             if (Array.isArray(v.crew)) c.crew = Array.from({ length: Math.max(v.crew.length, (st.cfg.crew || []).length) }, (_, i) => v.crew[i]).map((x, i) => {
               const old = (st.cfg.crew || [])[i] || null;
               const app = x && x.app != null ? String(x.app) : old && old.app;
-              return old ? Object.assign({}, old, { app: app }) : (app ? { app: app } : null);
+              const gx = x && x.gx != null ? String(x.gx).slice(0, 300) : (old && old.gx) || '';   // GX One technicians of the team
+              return old ? Object.assign({}, old, { app: app, gx: gx }) : (app || gx ? { app: app, gx: gx } : null);
             });
           }
           v = c;
