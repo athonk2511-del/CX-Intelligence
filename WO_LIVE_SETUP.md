@@ -84,6 +84,7 @@ Tombol **Cek langsung di GX One** muncul di kotak pencarian IDS (mode `compare` 
 - Teknisi diganti di GX One: WO ikut pindah. Teknisi dikosongkan: WO tetap di team terakhir.
 - Dispatcher memindahkan WO di IDS: pilihan itu bertahan sampai teknisinya diganti lagi di GX One, atau sampai Re-plan.
 - Tidak dipindah: WO On the way, Checked in, Checked out, Pending, tanpa lokasi, dan yang diminta pelanggan untuk dijadwal ulang.
+- Laporan teknisi Cancelled atau Rescheduled: nama teknisi lama diabaikan, WO dibagi IDS.
 - Teknisi yang belum dihubungkan tampil sebagai peringatan; WO-nya tetap dibagi IDS.
 - Arahnya satu: perubahan team di IDS tidak dikirim ke GX One.
 

@@ -230,6 +230,9 @@ function gxWoConfirm_(old, rows, one, since, at) {
   n.rows = out;
   return n;
 }
+// The technician a work order is assigned to now. GX One keeps the last name when that visit was cancelled or rescheduled
+// (seen 2026-11-30): then nobody is assigned.
+function gxWoTech_(o, map) { return /^(cancel|reschedul)/i.test(gxWoPick_(o, 'report', map)) ? '' : gxWoPick_(o, 'tech', map); }
 // Finished for the IDS: closed, cancelled, or checked out in the technician app while still In Progress (2026-11-30).
 function gxWoDone_(st) { return st === 'Closed' || st === 'Cancelled' || st === 'Checked Out'; }
 // Work orders the IDS uses: [wo, cid, status, created, priority, category, solution, date of work, branch, finished at
@@ -259,7 +262,7 @@ function gxWoNormalize_(raw, map) {
       if (!ca && !so) bad.noCat++;
     }
     rows.push([wo, cid, st, cr, pr, ca, so, gxWoPick_(o, 'dow', map), gxWoPick_(o, 'branch', map), open ? 0 : gxWoMs_(gxWoPick_(o, 'updated', map)) || 0, gxWoPick_(o, 'report', map),
-      xy ? xy[0] : null, xy ? xy[1] : null, gxWoPick_(o, 'uid', map), gxWoPick_(o, 'name', map), gxWoPick_(o, 'area', map), gxWoPick_(o, 'product', map), gxWoPick_(o, 'variant', map), acct, gxWoPick_(o, 'tech', map)]);
+      xy ? xy[0] : null, xy ? xy[1] : null, gxWoPick_(o, 'uid', map), gxWoPick_(o, 'name', map), gxWoPick_(o, 'area', map), gxWoPick_(o, 'product', map), gxWoPick_(o, 'variant', map), acct, gxWoTech_(o, map)]);
   });
   rows.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
   const issues = [], open = n.WWR + n.WCM;
