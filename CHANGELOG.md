@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-01 e (IDS: hubungkan teknisi lebih cepat)
+
+### Added
+
+- **Isi teknisi otomatis dari nama team** di Team details, dan daftar lengkap teknisi GX One (tanpa lokasi) sebelum tracker dinyalakan. Tidak menyimpan sendiri.
+- `gxStatus` menampilkan jumlah team yang terhubung dari jumlah team.
+
+### Fixed
+
+- Panel WO BARU menulis "Upload file WO" untuk WO yang masuk dari GX One.
+
 ## 2026-12-01 d (IDS: jam tiba GX One)
 
 ### Added

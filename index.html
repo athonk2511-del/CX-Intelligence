@@ -281,7 +281,7 @@ class Component extends DCLogic {
     window.addEventListener('keydown', this.onUndoKey);
     document.addEventListener('fullscreenchange', this.onFsChange);
     try {
-      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-01c'), import('./gxcharts-v2.js?v=2026-11-27a')]);
+      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-01e'), import('./gxcharts-v2.js?v=2026-11-27a')]);
       this.D = D; this.charts = C.makeCharts(React); this.PAL = C.PALETTE;
       D.setSheetUrl(this.props.sheetUrl);
       if (D.onCsvProgress) this.offCsv = D.onCsvProgress(ev => this.onCsvBatch(ev));
@@ -1584,11 +1584,12 @@ class Component extends DCLogic {
   ensureDispatch() {
     if (this.DSPS || this.dspLoading) return;
     this.dspLoading = true;
-    Promise.all([import('./gxdispatch.js?v=2026-12-01d'), import('./gxmap.js?v=2026-12-01a')]).then(([X, M]) => {
+    Promise.all([import('./gxdispatch.js?v=2026-12-01e'), import('./gxmap.js?v=2026-12-01a')]).then(([X, M]) => {
       this.GM = this.GM || M;
       const mk = type => {
         const d = X.createDispatch({ React, map: M, type, palette: Component.TEAM_PAL, onChange: () => this.setState(s => ({ dspTick: s.dspTick + 1 })) });
         d.detail = cid => this.D.loadCustomerDetail(cid);   // customer lookup for "why is this WO not in IDS"
+        if (this.D && this.D.gxTechNames) d.techSrc = () => this.D.gxTechNames();   // technicians for Teams & crew
         if (this.D && this.D.woLookup) d.lookup = q => this.D.woLookup(q);   // search in GX One
         d.onLocate = i => { if (this.mapApi) this.mapApi.focus(i); if (this.mapFrameEl) this.mapFrameEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
         d.onPan = (lat, lng) => { if (this.mapApi && this.mapApi.panTo) this.mapApi.panTo(lat, lng, 16); if (this.mapFrameEl) this.mapFrameEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); };

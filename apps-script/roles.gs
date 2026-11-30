@@ -1,4 +1,4 @@
-/* VERSI: LIVE6 (2026-12-01) */
+/* VERSI: LIVE10 (2026-12-01) */
 /* CX Intelligence — users and roles for the Apps Script proxy.
  *
  * Add this file to the proxy project (Apps Script editor → + → Script, name it "roles").
@@ -103,7 +103,7 @@ function doGet(e) {
   if (p.action === 'ids') return gxIdsGet_(user, p);
   if (p.action === 'track') return gxTrackGet_(user);
   // Technician positions from the GX One tracker (track.gs).
-  if (p.action === 'gxtrack') return typeof gxTrkGet_ === 'function' ? gxTrkGet_(user) : gxJson_({ gxtrack: { on: false } });
+  if (p.action === 'gxtrack') return typeof gxTrkGet_ === 'function' ? gxTrkGet_(user, p) : gxJson_({ gxtrack: { on: false } });
   // Live work orders from GX One (wo.gs). Without that file the dashboard keeps reading the CSV files.
   if (p.action === 'wo') return typeof gxWoGet_ === 'function' ? gxWoGet_(user, p) : gxJson_({ wo: { mode: 'off' } });
   if (p.action === 'csvls') return gxCsvList_(user, p);

@@ -1,4 +1,4 @@
-/* VERSI: LIVE9 (2026-12-01) */
+/* VERSI: LIVE10 (2026-12-01) */
 /* CX Intelligence — technician positions from the GX One tracker for the IDS, instead of Traccar.
  *
  * Add this file to the proxy project (+ → Script, name it "track"). It uses gxWoCall_ and GX_WO_TOKEN of wo.gs.
@@ -84,6 +84,11 @@ function gxTrkNormalize_(raw, map, now) {
 function gxTrkNeeded_(rows, linked) {
   return rows.map(function (r) { return r[8] || linked[String(r[0]).toLowerCase()] ? r.slice(0, 8) : [r[0], r[1], null, null, null, null, null, r[7]]; });
 }
+function gxTrkNames_(raw, map) {
+  const by = {};
+  raw.forEach(function (o) { const emp = gxTrkPick_(o, 'emp', map), name = gxTrkPick_(o, 'name', map); if (emp && name) by[emp] = [emp, name, gxTrkPick_(o, 'office', map)]; });
+  return Object.keys(by).sort().map(function (k) { return by[k]; });
+}
 // Employee ids linked to a team in the shared IDS settings ("Name|employee id, ...").
 function gxTrkLinked_(cfgs) {
   const out = {};
@@ -128,8 +133,19 @@ function gxTrkPages_(call, path, query, max) {
 
 /* ---------- shared snapshot ---------- */
 // GET action=gxtrack: { gxtrack: { on, at, rows, problem } }
-function gxTrkGet_(user) {
+function gxTrkGet_(user, p) {
   if (user.role !== 'admin' && !(user.menus || []).some(function (m) { return GX_TRACK_MENUS.indexOf(m) !== -1; })) return gxJson_({ error: 'UNAUTHORIZED' });
+  // names=1: technicians to choose from in Teams & crew (id, name, office; no position), also while Traccar is still used.
+  if (p && p.names) {
+    const nc = CacheService.getScriptCache(), hit = nc.get('gxtrk_names');
+    if (user.role === 'viewer') return gxJson_({ gxtrack: { names: [] } });
+    if (hit) return gxJson_({ gxtrack: { names: JSON.parse(hit) } });
+    try {
+      const map = gxTrkMap_(), names = gxTrkNames_(gxTrkPages_(function (path, q) { return gxWoCall_(path, q, false); }, GX_TRK, 'limit=200').raw, map);
+      nc.put('gxtrk_names', JSON.stringify(names), 600);
+      return gxJson_({ gxtrack: { names: names } });
+    } catch (e) { return gxJson_({ gxtrack: { names: [], problem: String(e.message || e).slice(0, 300) } }); }
+  }
   if (!gxTrkOn_()) return gxJson_({ gxtrack: { on: false } });
   const c = CacheService.getScriptCache();
   let s = null, problem = c.get('gxtrk_err') || '';
@@ -240,6 +256,7 @@ function gxSwitch_(key, value) {
 function gxLinkedTeams_(type) {
   return ((((gxIdsLoad_(type).cfg) || {}).crew) || []).filter(function (x) { return x && String(x.gx || '').trim(); }).length;
 }
+function gxTeams_(type) { return Math.round(+((gxIdsLoad_(type).cfg || {}).teams) || 0); }
 // IDS uses the GX One tracker. Refused while no team is linked: the IDS would have no tracker at all.
 function gxTrackerOn() {
   if (!gxLinkedTeams_('WWR') && !gxLinkedTeams_('WCM')) { Logger.log('TIDAK DINYALAKAN: belum ada team yang dihubungkan ke Teknisi GX One (Teams & crew).'); return; }
@@ -256,6 +273,6 @@ function gxStatus() {
   Logger.log(['Tracker IDS   : ' + (gxTrkOn_() ? 'GX One' : 'Traccar'),
     'Work order IDS: ' + { live: 'LIVE dari GX One', compare: 'file CSV (mode uji)', off: 'file CSV' }[gxWoMode_()],
     'Token GX One  : ' + (P.getProperty('GX_WO_TOKEN') ? 'terisi' : 'KOSONG'),
-    'Team terhubung ke teknisi: WWR ' + gxLinkedTeams_('WWR') + ', WCM ' + gxLinkedTeams_('WCM'),
+    'Team terhubung ke teknisi: WWR ' + gxLinkedTeams_('WWR') + ' dari ' + gxTeams_('WWR') + ', WCM ' + gxLinkedTeams_('WCM') + ' dari ' + gxTeams_('WCM'),
     'Jumlah Script properties: ' + P.getKeys().length].join('\n'));
 }

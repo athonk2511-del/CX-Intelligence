@@ -1,4 +1,4 @@
-// VERSI: LIVE6 (2026-12-01)
+// VERSI: LIVE10 (2026-12-01)
 // GlobalXtreme BI — Google Sheets data layer.
 // Pushes aggregation into Google's Visualization Query API so the dashboard
 // stays fast as the source sheet grows to a full year of rows.
@@ -1927,6 +1927,16 @@ export async function gxTrackGet() {
   let j = null; try { j = JSON.parse(await res.text()); } catch (e) {}
   if (!j || !j.gxtrack) throw new Error(j && j.error ? (j.error === 'UNAUTHORIZED' ? 'this access key may not read the tracker' : j.error) : 'the proxy did not answer');
   return j.gxtrack;
+}
+// Technicians to choose from in Teams & crew: [{ id, name, office }], without positions.
+export async function gxTechNames() {
+  const k = readKey(); if (!useProxy() || !k) return [];
+  const res = await fetch(`${PROXY_URL}?action=gxtrack&names=1&key=${encodeURIComponent(k)}`);
+  let j = null; try { j = JSON.parse(await res.text()); } catch (e) {}
+  const g = j && j.gxtrack;
+  if (!g || !Array.isArray(g.names)) throw new Error('the proxy has no technician list yet (update track.gs and roles.gs)');
+  if (g.problem && !g.names.length) throw new Error(g.problem);
+  return g.names.map(([id, name, office]) => ({ id, name, office: office || '' }));
 }
 export async function trackPut(cfg) {
   const k = readKey();

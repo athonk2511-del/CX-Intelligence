@@ -1,4 +1,4 @@
-// VERSI: LIVE7 (2026-12-01)
+// VERSI: LIVE10 (2026-12-01)
 // GlobalXtreme BI — IDS (Intelligence Dispatch System). One instance per work-order type: WWR and WCM run as separate pages.
 // Grid first: open jobs (latest WO per CID, still open) are grouped into fixed grid cells. A busy cell (more than gridMin WO)
 // gets its own anchor team, busy cells ranked by their total job score, then as many teams as it needs. A share of the teams
@@ -1219,7 +1219,39 @@ class Dispatch {
     const n = new Map(), J = this._J;
     if (J) J.list.forEach(j => { if (j.tech && !j.fin) { const k = j.techId ? '#' + j.techId.toLowerCase() : techKey(j.tech), x = n.get(k) || { name: j.tech, id: j.techId || '', n: 0 }; x.n++; n.set(k, x); } });
     if (this.gxTracker()) this.devs().forEach(v => { const k = '#' + String(v.uniqueId).toLowerCase(); if (!n.has(k)) n.set(k, { name: v.name, id: String(v.uniqueId), n: 0 }); });
+    (this._techAll || []).forEach(t => { const k = '#' + String(t.id).toLowerCase(); if (!n.has(k)) n.set(k, { name: t.name, id: String(t.id), office: t.office, n: 0 }); else n.get(k).office = t.office; });
     return [...n.entries()].map(([k, x]) => ({ k, ...x })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  }
+  // The full technician list, once per screen, when Teams & crew is open.
+  loadTech() {
+    if (this._techAll || this._techBusy || !this.techSrc || this.readOnly || !(this.isLive() || this.gxTracker())) return;
+    this._techBusy = true;
+    this.techSrc().then(l => { this._techAll = l; this._techErr = ''; }).catch(e => { this._techErr = (e && e.message) || 'failed'; this._techTry = (this._techTry || 0) + 1; })
+      .finally(() => { this._techBusy = (this._techTry || 0) >= 2 && !this._techAll; this.onChange(); });
+  }
+  // Fills the draft from the team names ("Awa & Ahmad Basitul"): each name is linked when exactly one technician of this
+  // branch fits. Nothing is saved; teams that already have a technician are left as they are.
+  techFill(d, nDet) {
+    const br = String((this._ctx && this._ctx.name) || '').toLowerCase(), words = s => techKey(s).split(/[^a-z0-9']+/).filter(Boolean);
+    const all = this.techList().filter(t => !t.office || !br || t.office.toLowerCase().includes(br)), used = [], crew = (d.crew || []).slice(), done = [], miss = [];
+    crew.forEach(c => String((c && c.gx) || '').split(',').forEach(x => { if (x.trim()) used.push(linkOf(x)); }));
+    for (let n = 0; n < nDet; n++) {
+      const nm = String((d.names || [])[n] || '').trim();
+      if (!nm || /^team\s*\d+$/i.test(nm) || String((crew[n] && crew[n].gx) || '').trim()) continue;
+      const got = [], no = [];
+      nm.split(/&|\+|\/|,|;|\bdan\b|\band\b/i).map(x => x.trim()).filter(Boolean).forEach(part => {
+        const w = words(part).filter(x => x.length >= 3);
+        const fit = w.length ? all.filter(t => !used.some(u => sameTech(u, t.name, t.id)) && w.every(x => words(t.name).some(y => y === x || (x.length >= 4 && y.startsWith(x)) || (y.length >= 4 && x.startsWith(y))))) : [];
+        const exact = fit.filter(t => w.every(x => words(t.name).includes(x))), pick = fit.length === 1 ? fit[0] : exact.length === 1 ? exact[0] : null;
+        if (!pick) { no.push(part + (fit.length > 1 ? ' (' + fit.length + ' orang cocok)' : '')); return; }
+        const link = pick.name.replace(/[,|]/g, ' ') + (pick.id ? '|' + pick.id : ''); got.push(link); used.push(linkOf(link));
+      });
+      if (got.length) { crew[n] = { ...(crew[n] || {}), gx: got.join(', ') }; done.push(nm); }
+      if (no.length) miss.push(nm + ': ' + no.join(', '));
+    }
+    d.crew = crew;
+    this.ui.techMsg = done.length + ' team terisi otomatis, belum disimpan. Cek namanya satu per satu, lalu klik Save team details.' + (miss.length ? ' Belum ketemu: ' + miss.join('; ') + '. Pilih manual.' : '');
+    this.onChange();
   }
   // Team details: the GX One technicians of a team as removable chips, and a list to add one.
   techField(e, cr, upd, d, n, nDet) {
@@ -1693,7 +1725,7 @@ class Dispatch {
       open ? e('div', { style: { marginTop: 4 } }, ...[...groups.entries()].sort((a, b) => b[0] - a[0]).map(([up, js]) => {
         const d = new Date(up);
         return e('div', { key: 'g' + up, style: { marginTop: 6 } },
-          e('div', { style: { font: "600 11px 'JetBrains Mono',ui-monospace,monospace", color: NEW_C, textTransform: 'uppercase', letterSpacing: '0.04em' } }, up ? 'Upload file WO ' + day(d) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ' · ' + js.length + ' WO' : 'Masuk sebelum tanda BARU aktif · WO dibuat setelah plan dibuat · ' + js.length + ' WO'),
+          e('div', { style: { font: "600 11px 'JetBrains Mono',ui-monospace,monospace", color: NEW_C, textTransform: 'uppercase', letterSpacing: '0.04em' } }, up ? (this.isLive() ? 'Masuk dari GX One ' : 'Upload file WO ') + day(d) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ' · ' + js.length + ' WO' : 'Masuk sebelum tanda BARU aktif · WO dibuat setelah plan dibuat · ' + js.length + ' WO'),
           ...js.sort((a, b) => (where.has(a.key) ? 0 : 1) - (where.has(b.key) ? 0 : 1) || this.cmp(a, b)).map(row));
       })) : null);
   }
@@ -3707,6 +3739,7 @@ class Dispatch {
   }
 
   settings(e, row, chip, btn) {
+    this.loadTech();
     const d = this.ui.draft, { m, bi } = this._ctx;
     const set = (k, v) => { d[k] = v; this.onChange(); };
     const num = (k, w, step, obj, key) => e('input', { key: 'n' + (key || k), type: 'number', 'aria-label': key || k, step: step || 1, value: (obj || d)[k], onChange: ev => { (obj || d)[k] = ev.target.value === '' ? '' : +ev.target.value; this.onChange(); },
@@ -3759,6 +3792,8 @@ class Dispatch {
       e('span', { style: { font: SANS, color: color || C.muted } }, note));
     const detBlock = [
       head('h1', '1 · Team details (name, tracker' + (this.isLive() ? ', teknisi GX One)' : ')'), (this.isLive() ? 'Teknisi GX One: WO yang ditugaskan ke teknisi itu masuk ke team ini. Menyimpan hubungan baru langsung memindahkan WO-nya. ' : '') + 'Name and tracker are safe to change at any time: saving them does not change any ETA, team or order of the schedule. ' + nDet + ' teams: follows the number of teams in charge today. A tracker that parks at a team\u2019s first WO (or a WO it is checked in at) is given to that team automatically (AUTO); correct it here if it is wrong.', C.good),
+      ...(this.isLive() || this.gxTracker() ? [row('', [btn('tf', 'Isi teknisi otomatis dari nama team', () => this.techFill(d, nDet), false, null),
+        e('span', { key: 'tfm', style: { font: SANS, color: this._techErr ? C.warn : C.muted } }, this.ui.techMsg || (this._techErr ? 'Daftar teknisi belum bisa dibaca: ' + this._techErr : this._techAll ? this._techAll.length + ' teknisi GX One tersedia.' : 'Memuat daftar teknisi GX One…'))], 'tfr')] : []),
       ...detailRows,
       row('', [btn('sd', 'Save team details', () => this.saveDetails(), true, dDirty ? null : { opacity: 0.6 }),
         e('span', { key: 'sdn', style: { font: SANS, color: dDirty ? C.warn : C.muted } }, dDirty ? 'Unsaved team details.' : 'No unsaved team details.')], 'sdr'),

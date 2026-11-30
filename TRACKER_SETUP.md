@@ -7,14 +7,14 @@ Traccar tetap dipakai sampai `GX_TRACK_SOURCE` diisi `gxone`. Pengaturan Traccar
 ## 1. Pasang
 
 1. Upload isi zip ke repo (dan server dashboard).
-2. Apps Script: **+ → Script**, nama `track`, tempel isi `apps-script/track.gs`. Ganti isi `Roles.gs` dan `WO.gs` dengan versi terbaru. Baris pertama tiap file menyebut versinya: `WO.gs` dan `Roles.gs` LIVE6, `track.gs` LIVE9.
+2. Apps Script: **+ → Script**, nama `track`, tempel isi `apps-script/track.gs`. Ganti isi `Roles.gs` dan `WO.gs` dengan versi terbaru. Baris pertama tiap file menyebut versinya: `WO.gs` LIVE6, `Roles.gs` LIVE10, `track.gs` LIVE10.
 3. Pilih file **track**, fungsi **gxTrackTest** → **Run**. Salin seluruh log. Log tidak memuat nama, employee ID, atau koordinat.
 4. **Jangan lanjut ke langkah 2 sebelum log diperiksa.**
 
 ## 2. Aktifkan
 
 1. **Deploy → Manage deployments → Edit → New version → Deploy.**
-2. Hubungkan team ke teknisi di **Teams & crew → Teknisi GX One**, di IDS WWR dan WCM. Teknisi dicocokkan lewat employee ID, jadi nama yang ditulis berbeda di WO dan tracker tidak masalah. Identifier Traccar tidak dipakai.
+2. Hubungkan team ke teknisi di **Teams & crew (admin: Settings) → Team details**, di IDS WWR dan WCM. **Isi teknisi otomatis dari nama team** mengisi yang namanya cocok dengan tepat satu teknisi di cabang itu; periksa, lengkapi yang belum ketemu, lalu **Save team details**. Daftar teknisi tersedia walaupun tracker masih Traccar. Teknisi dicocokkan lewat employee ID, jadi nama yang ditulis berbeda di WO dan tracker tidak masalah. Identifier Traccar tidak dipakai.
 3. Di Apps Script, file **track**, pilih fungsi **gxTrackerOn** → **Run**.
 4. Reload semua layar. Di **Info & legenda** harus muncul **Live from GX One tracker**.
 
