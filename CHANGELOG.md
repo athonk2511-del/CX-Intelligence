@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 (IDS: alert jadi running text, info bisa disembunyikan, zoom peta)
+
+### Changed
+
+- **Alert follow-up pelanggan dan alarm teknisi tidak lagi muncul sebagai pop-up berkedip.** Semua alert berjalan sebagai running text tipis di bawah layar, termasuk di tampilan Map. Arahkan kursor untuk menghentikan teks, klik untuk membuka form penanganannya. Alert tetap ada sampai ditangani atau selesai sendiri. Isian nama agent dan hasil konfirmasi sama seperti sebelumnya.
+- **Suara alert: kring telepon 3 kali** untuk setiap alert baru, tidak berulang setiap 30 detik.
+- **Info & legenda** (Shared, Technicians, Road, WO per cell, Card colour, Map, Legend, Opacity, dan penjelasan Jobs) tersembunyi secara default. Tombol **Info & legenda** menampilkannya; pilihan disimpan per browser. Kalau ada masalah (plan bersama atau tracker terputus, waktu jalan belum siap), baris terkait tetap muncul.
+- **Zoom peta dengan roda mouse aktif langsung** seperti sebelum 27 November, di IDS dan Customer map.
+
 ## 2026-11-30 (IDS: work order live dari GX One)
 
 ### Added

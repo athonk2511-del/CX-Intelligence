@@ -532,18 +532,23 @@ class Dispatch {
       let L = []; try { L = store.load('gx.ids.agents') || []; } catch (e) {}
       store.save('gx.ids.agents', [who, ...L.filter(x => x !== who)].slice(0, 12));
     }
-    this.ui.fuName = '';
+    this.ui.fuName = ''; this.ui.alertSel = null;
     this.changed(b ? 'Follow-up ' + b.wo + ' (' + (b.uid || b.cid) + ', ETA ' + hm(f.from) + '–' + hm(f.to) + ') taken by ' + who + ', after ' + f.tn + ' checked in at ' + (a ? a.wo : keyA) + '.'
       : f.tn + ' checked in at ' + (a ? a.wo : keyA) + ': no next customer to follow up (noted).');
   }
   // "Kriiiing": an old-bell ring made with Web Audio (no sound file). Browsers allow sound only after the page was
   // clicked once, so the first click on the dashboard unlocks it.
-  ring() {
+  ring(times) {
     try {
       const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
       const ac = this._ac || (this._ac = new AC());
       if (ac.state === 'suspended') ac.resume();
-      const t0 = ac.currentTime + 0.05, len = 1.8, out = ac.createGain();
+      for (let n = 0; n < (times || 1); n++) this.ringOnce(ac, ac.currentTime + 0.05 + n * 1.5, 0.95);
+    } catch (e) {}
+  }
+  ringOnce(ac, t0, len) {
+    try {
+      const out = ac.createGain();
       out.gain.setValueAtTime(0.0001, t0); out.gain.exponentialRampToValueAtTime(0.35, t0 + 0.03);
       out.gain.setValueAtTime(0.35, t0 + len - 0.15); out.gain.exponentialRampToValueAtTime(0.0001, t0 + len);
       const am = ac.createGain(), lfo = ac.createOscillator(), depth = ac.createGain();
@@ -555,33 +560,51 @@ class Dispatch {
   }
   fuTick() {
     const L = this.fuOpen().map(x => ({ k: x.k, at: x.f.at })).concat(this.idleOpen().map(x => ({ k: x.k, at: x.a.at }))), seen = this._fuSeen || (this._fuSeen = new Set());
-    if (!L.length) { this._ringAt = 0; return; }
     const fresh = L.some(x => !seen.has(x.k + '@' + x.at));
     L.forEach(x => seen.add(x.k + '@' + x.at));
-    if (fresh || Date.now() - (this._ringAt || 0) >= 30000) { this._ringAt = Date.now(); this.ring(); }
+    if (fresh) this.ring(3);   // three telephone rings per new alert, no repeat (2026-12-01)
     if (fresh) { this.ver++; this.onChange(); }
+  }
+  alertPick(k) { this.ui.alertSel = k; this.ui.fuName = ''; this.ui.idName = ''; this.ui.idWhy = ''; this.ui.idNote = ''; this.onChange(); }
+  /* Running text at the bottom of the screen (2026-12-01), instead of the flashing pop-ups: every open follow-up and
+     technician alarm, scrolling slowly, paused under the pointer. A click opens its form. */
+  alertTicker(e) {
+    if (this.readOnly) return null;
+    const cust = j => j.wo + ' (' + (j.uid || 'CID ' + j.cid) + (j.name ? ' · ' + j.name : '') + ')';
+    const items = this.fuOpen().map(x => ({ k: x.k, at: x.f.at, tag: 'FOLLOW-UP', bg: '#1C64B4', t: x.f.tn + ' check-in di ' + x.a.wo + ' pukul ' + hm(x.f.ci) + (x.b ? '. Follow-up ' + cust(x.b) + ', ETA ' + hm(x.f.from) + '–' + hm(x.f.to) : '. Tidak ada pelanggan berikutnya') }))
+      .concat(this.idleOpen().map(x => ({ k: x.k, at: x.a.at, tag: IDLE_T[x.a.type].toUpperCase(), bg: '#B4231A', t: x.a.tn + ' ' + this.idleText(x.a) }))).sort((a, b) => b.at - a.at);
+    if (this.ui.alertSel && !items.some(x => x.k === this.ui.alertSel)) this.ui.alertSel = null;   // closed by itself: never reopens by itself
+    if (!items.length) return null;
+    const one = (x, n) => e('button', { key: x.k, type: 'button', title: 'Klik untuk menangani', onClick: () => this.alertPick(this.ui.alertSel === x.k ? null : x.k),
+      style: { display: 'inline-flex', alignItems: 'center', gap: 8, height: 30, padding: '0 22px 0 0', border: 0, background: 'none', color: '#FFFFFF', font: "500 12.5px 'Inter',system-ui,sans-serif", whiteSpace: 'nowrap', cursor: 'pointer', textDecoration: this.ui.alertSel === x.k ? 'underline' : 'none' } },
+      e('span', { style: { padding: '1px 6px', borderRadius: 3, background: x.bg, font: "700 10px 'JetBrains Mono',ui-monospace,monospace", letterSpacing: '0.05em' } }, x.tag), x.t);
+    return e('div', { key: 'ticker', style: { height: 34 } },   // keeps the last cards above the bar
+      e('style', null, '@keyframes gxTicker{from{transform:translateX(0)}to{transform:translateX(-100%)}}.gx-tick:hover .gx-tick-in,.gx-tick:focus-within .gx-tick-in{animation-play-state:paused}@media (prefers-reduced-motion:reduce){.gx-tick{overflow-x:auto!important}.gx-tick-in{animation:none!important;padding-left:12px!important}}'),
+      e('div', { role: 'region', 'aria-label': 'Alert dispatcher', style: { position: 'fixed', left: 0, right: 0, bottom: 0, height: 30, zIndex: 10000, display: 'flex', background: '#1B1B19', borderTop: '2px solid #F9C900', boxSizing: 'content-box' } },
+        e('span', { style: { flex: 'none', display: 'flex', alignItems: 'center', padding: '0 12px', background: '#F9C900', color: '#0B0B0A', font: "700 11px 'JetBrains Mono',ui-monospace,monospace", letterSpacing: '0.06em' } }, 'ALERT ' + items.length),
+        e('div', { className: 'gx-tick', style: { flex: '1 1 auto', minWidth: 0, overflow: 'hidden' } },
+          e('div', { className: 'gx-tick-in', style: { display: 'inline-flex', paddingLeft: '100%', animation: 'gxTicker ' + (16 + items.length * 12) + 's linear infinite' } }, ...items.map(one)))));
   }
   fuPopup(e) {
     if (this.readOnly) return null;
     if (!this._fuT && typeof window !== 'undefined') {
-      this._fuT = setInterval(() => this.fuTick(), 5000);  // ring again every 30 s while an alert is open
+      this._fuT = setInterval(() => this.fuTick(), 5000);
       const unlock = () => { try { const AC = window.AudioContext || window.webkitAudioContext; if (AC) { this._ac = this._ac || new AC(); this._ac.resume(); } } catch (x) {} };
       if (window.addEventListener) { window.addEventListener('pointerdown', unlock, { once: true }); window.addEventListener('keydown', unlock, { once: true }); }
     }
-    const L = this.fuOpen(); if (!L.length) return null;
-    const x = L[0], { f, a, b } = x, J = this._J;
+    const L = this.fuOpen(), x = L.find(q => q.k === this.ui.alertSel); if (!x) return null;
+    const { f, a, b } = x, J = this._J;
     let names = []; try { names = store.load('gx.ids.agents') || []; } catch (er) {}
     const who = this.ui.fuName || '', can = !b || who.trim().length > 0;
     const ln = (t, st) => e('div', { style: { font: "500 13px 'Inter',system-ui,sans-serif", color: C.ink, lineHeight: 1.45, ...st } }, t);
     const cust = j => (j.uid || '—') + ' · CID ' + j.cid + (j.name ? ' · ' + j.name : '') + (j.area ? ' · ' + j.area : '');
     const go = () => { if (can) this.fuAck(x.k, who); };
-    return e('div', { key: 'fu', role: 'alertdialog', 'aria-live': 'assertive', 'aria-label': 'Follow-up pelanggan berikutnya',
-        style: { position: 'fixed', top: 16, left: '50%', transform: 'translateX(-50%)', width: 'min(560px, calc(100vw - 32px))', zIndex: 9999,
+    return e('div', { key: 'fu', role: 'dialog', 'aria-label': 'Follow-up pelanggan berikutnya',
+        style: { position: 'fixed', bottom: 44, left: '50%', transform: 'translateX(-50%)', width: 'min(560px, calc(100vw - 32px))', maxHeight: 'calc(100vh - 60px)', overflowY: 'auto', zIndex: 10001,
           background: C.white, border: '3px solid #D9483B', borderRadius: 6, boxShadow: '0 12px 40px rgba(0,0,0,0.28)', animation: 'gxFuFlash 1s ease-in-out infinite', overflow: 'hidden' } },
-      e('style', null, '@keyframes gxFuFlash{0%,100%{border-color:#D9483B;box-shadow:0 12px 40px rgba(180,35,24,.35)}50%{border-color:#F79009;box-shadow:0 12px 40px rgba(247,144,9,.55)}}'),
       e('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '8px 12px', background: '#D9483B', color: C.white } },
         e('span', { style: { font: "700 12px 'JetBrains Mono',ui-monospace,monospace", letterSpacing: '0.1em' } }, b ? 'SEGERA FOLLOW-UP PELANGGAN BERIKUTNYA' : 'TEKNISI SUDAH CHECK-IN'),
-        L.length > 1 ? e('span', { style: { font: "600 11px 'JetBrains Mono',ui-monospace,monospace" } }, '1 dari ' + L.length + ' alert') : null),
+        e('button', { type: 'button', 'aria-label': 'Tutup form', title: 'Tutup form (alert tetap ada di running text)', onClick: () => this.alertPick(null), style: { border: 0, background: 'none', color: '#FFFFFF', cursor: 'pointer', font: "700 15px 'Inter',system-ui,sans-serif", lineHeight: 1 } }, '×')),
       e('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px' } },
         ln([e('b', { key: 't' }, f.tn), ' sudah check-in di ', e('b', { key: 'w' }, a.wo), ' pukul ' + hm(f.ci) + '.']),
         ln(cust(a), { color: C.muted, fontSize: 12 }),
@@ -686,26 +709,25 @@ class Dispatch {
     Object.assign(r, { agent: who, reason: why, note: String(note || '').trim().slice(0, 200) || null, by: this.user || '', ackAt: Date.now() });
     let L = []; try { L = store.load('gx.ids.agents') || []; } catch (e) {}
     store.save('gx.ids.agents', [who, ...L.filter(x => x !== who)].slice(0, 12));
-    this.ui.idName = ''; this.ui.idWhy = ''; this.ui.idNote = '';
+    this.ui.idName = ''; this.ui.idWhy = ''; this.ui.idNote = ''; this.ui.alertSel = null;
     this.changed('Alarm ' + r.tn + ' (' + IDLE_T[r.type] + ') ditangani ' + who + ': ' + why + (r.note ? ' — ' + r.note : '') + '.');
   }
   idlePopup(e) {
     if (this.readOnly) return null;
-    const L = this.idleOpen(); if (!L.length) return null;
-    const x = L[0], a = x.a;
+    const L = this.idleOpen(), x = L.find(q => q.k === this.ui.alertSel); if (!x) return null;
+    const a = x.a;
     let names = []; try { names = store.load('gx.ids.agents') || []; } catch (er) {}
     const who = this.ui.idName || '', why = this.ui.idWhy || '', note = this.ui.idNote || '', can = who.trim() && why && (why !== 'Lainnya' || note.trim());
     const ln = (t, st) => e('div', { style: { font: "500 13px 'Inter',system-ui,sans-serif", color: C.ink, lineHeight: 1.45, ...st } }, t);
     const inp = { padding: '6px 8px', border: '1px solid ' + C.line, borderRadius: 3, font: "500 13px 'Inter',system-ui,sans-serif", color: C.ink, background: C.white };
     const go = () => { if (can) this.idleAck(x.k, who, why, note); };
     const map = 'https://www.google.com/maps?q=' + a.lat + ',' + a.lng;
-    return e('div', { key: 'idle', role: 'alertdialog', 'aria-live': 'assertive', 'aria-label': 'Alarm teknisi',
-        style: { position: 'fixed', bottom: 16, left: '50%', transform: 'translateX(-50%)', width: 'min(580px, calc(100vw - 32px))', zIndex: 9998,
+    return e('div', { key: 'idle', role: 'dialog', 'aria-label': 'Alarm teknisi',
+        style: { position: 'fixed', bottom: 44, left: '50%', transform: 'translateX(-50%)', width: 'min(580px, calc(100vw - 32px))', maxHeight: 'calc(100vh - 60px)', zIndex: 10001,
           background: C.white, border: '3px solid #D9483B', borderRadius: 6, boxShadow: '0 12px 40px rgba(0,0,0,0.28)', animation: 'gxFuFlash 1s ease-in-out infinite', overflow: 'hidden' } },
-      e('style', null, '@keyframes gxFuFlash{0%,100%{border-color:#D9483B;box-shadow:0 12px 40px rgba(180,35,24,.35)}50%{border-color:#F79009;box-shadow:0 12px 40px rgba(247,144,9,.55)}}'),
       e('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '8px 12px', background: '#D9483B', color: C.white } },
         e('span', { style: { font: "700 12px 'JetBrains Mono',ui-monospace,monospace", letterSpacing: '0.1em' } }, 'ALARM TEKNISI · ' + IDLE_T[a.type].toUpperCase()),
-        L.length > 1 ? e('span', { style: { font: "600 11px 'JetBrains Mono',ui-monospace,monospace" } }, '1 dari ' + L.length + ' alarm') : null),
+        e('button', { type: 'button', 'aria-label': 'Tutup form', title: 'Tutup form (alert tetap ada di running text)', onClick: () => this.alertPick(null), style: { border: 0, background: 'none', color: '#FFFFFF', cursor: 'pointer', font: "700 15px 'Inter',system-ui,sans-serif", lineHeight: 1 } }, '×')),
       e('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px' } },
         ln([e('b', { key: 't' }, a.tn), ' ' + this.idleText(a) + '.']),
         ln('Tracker ' + a.dev + ' · sisa shift sampai ' + hm(a.shiftEnd) + (a.next ? ' · WO berikutnya ' + a.next : ''), { color: C.muted, fontSize: 12 }),
@@ -744,6 +766,7 @@ class Dispatch {
   loadHidden() {
     const v = store.load('gx.ids.' + this.type + '.view') || {};
     this.ui.hidden = new Set(Array.isArray(v.teams) ? v.teams : []); this.ui.hideNext = !!v.next; this.ui.hideTech = !!v.tech; this.ui.mapOpen = !!v.open;
+    this.ui.info = store.load('gx.ids.info') === true;
     this.ui.layout = store.load('gx.ids.layout') === 'list' ? 'list' : 'board';
   }
   setLayout(v) { this.ui.layout = v; store.save('gx.ids.layout', v); this.ui.drag = null; this.ui.drop = null; this.onChange(); }
@@ -2700,11 +2723,13 @@ class Dispatch {
         this.readOnly ? null : btn('st', this.ui.settings ? (this.limited ? 'Hide teams & crew ▴' : 'Hide settings ▴') : (this.limited ? 'Teams & crew ▾' : 'Settings ▾'), () => { if (this.ui.settings) this.ui.settings = false; else this.openSettings(); this.onChange(); }, false, this.ui.settings ? { borderColor: C.ink, background: C.bg } : null),
         !this.readOnly && this.draftDirty() && !this.ui.settings ? e('span', { key: 'dd', style: { display: 'inline-flex', alignItems: 'center', gap: 6, font: SANS, color: C.warn } }, 'Unsaved settings changes',
           btn('dsv', 'Save', () => this.saveSettings(), true, null), btn('ddc', 'Discard', () => this.discardSettings())) : null,
+        btn('inf', this.ui.info ? 'Sembunyikan info ▴' : 'Info & legenda ▾', () => { this.ui.info = !this.ui.info; store.save('gx.ids.info', this.ui.info); this.onChange(); }, false, null),
         this.saveState() ? e('span', { key: 'ss', style: { font: SANS, color: { good: C.good, warn: C.warn, bad: C.bad, muted: C.muted }[this.saveState()[0]] } }, this.saveState()[1]) : null,
       ]),
       ...(() => {
         const st = this.syncText(), msg = this.sh.msg && Date.now() - this.sh.msg.at < 120000 ? this.sh.msg : null;
-        if (!st && !msg) return [];
+        // Hidden with the info rows while all is well; a problem or a message always shows.
+        if ((!st || (!this.ui.info && (st[0] === 'good' || st[0] === 'muted'))) && !msg) return [];
         const tone = { good: C.good, bad: C.bad, warn: C.warn, muted: C.muted };
         return [row('Shared', [
           st ? e('span', { key: 'sy', style: { display: 'flex', alignItems: 'center', gap: 6, font: SANS, color: tone[st[0]] } }, st[0] === 'good' ? e('span', { style: { width: 7, height: 7, borderRadius: '50%', background: C.good, flex: 'none' } }) : null, st[1]) : null,
@@ -2712,16 +2737,16 @@ class Dispatch {
             e('button', { type: 'button', onClick: () => { this.sh.msg = null; this.onChange(); }, style: { border: 'none', background: 'none', color: C.warn, cursor: 'pointer', font: MONO } }, '×')) : null,
         ], 'sync')];
       })(),
-      ctx.trackLine ? row('Technicians', [e('span', { key: 'tk', style: { display: 'flex', alignItems: 'center', gap: 6, font: SANS, color: { good: C.good, warn: C.warn, bad: C.bad, muted: C.muted }[ctx.trackLine[0]] } },
+      ctx.trackLine && (this.ui.info || ctx.trackLine[0] === 'bad') ? row('Technicians', [e('span', { key: 'tk', style: { display: 'flex', alignItems: 'center', gap: 6, font: SANS, color: { good: C.good, warn: C.warn, bad: C.bad, muted: C.muted }[ctx.trackLine[0]] } },
         ctx.trackLine[0] === 'good' ? e('span', { style: { width: 7, height: 7, borderRadius: '50%', background: C.good, flex: 'none' } }) : null, ctx.trackLine[1])], 'trk') : null,
-      row('Road', [e('span', { key: 'rs', style: { font: SANS, color: rd.err && !rd.m.size && cfg.roadOn ? C.bad : busy ? C.warn : C.muted } }, roadTxt + (P.prov ? ' · plan is provisional until road times load' : ''))]),
+      !(this.ui.info || (rd.err && !rd.m.size && cfg.roadOn) || P.prov) ? null : row('Road', [e('span', { key: 'rs', style: { font: SANS, color: rd.err && !rd.m.size && cfg.roadOn ? C.bad : busy ? C.warn : C.muted } }, roadTxt + (P.prov ? ' · plan is provisional until road times load' : ''))]),
       this.ui.settings && !this.readOnly ? this.settings(e, row, chip, btn) : null,
-      row('WO per cell', BANDS.map((b, n) => e('span', { key: 'b' + n, style: { display: 'flex', alignItems: 'center', gap: 5, font: SANS, color: C.text } },
+      !this.ui.info ? null : row('WO per cell', BANDS.map((b, n) => e('span', { key: 'b' + n, style: { display: 'flex', alignItems: 'center', gap: 5, font: SANS, color: C.text } },
         e('span', { style: { width: 14, height: 10, background: b.color, opacity: 0.75, border: '1px solid ' + b.color } }), b.label)), 'bands'),
       rebDue ? row('Rebalance', [e('span', { key: 'rbt', style: { font: SANS, color: C.warn } }, hm(cfg.rebAt) + ' rebalance available: re-run the plan on the current spread of open WO (started jobs and customer reschedules stay; ' + Object.keys(P.manual || {}).length + ' manual changes would be replaced).'),
         btn('rbg', 'Rebalance now', () => { P.reb = P.date; this.autoPlan(P, J, B, true); this.changed('Rebalance ' + hm(cfg.rebAt) + ' run by hand: plan re-run on the current spread of open WO.'); }, true),
         btn('rbx', 'Keep current plan', () => { P.reb = P.date; this.changed('Rebalance ' + hm(cfg.rebAt) + ' skipped: current plan kept.'); })], 'reb') : null,
-      row('Card colour', Object.entries(URG).filter(([k]) => k !== 'done').map(([k, u]) => e('span', { key: 'u' + k, title: u.tip, style: { display: 'flex', alignItems: 'center', gap: 5, font: SANS, color: C.text } },
+      !this.ui.info ? null : row('Card colour', Object.entries(URG).filter(([k]) => k !== 'done').map(([k, u]) => e('span', { key: 'u' + k, title: u.tip, style: { display: 'flex', alignItems: 'center', gap: 5, font: SANS, color: C.text } },
         e('span', { style: { width: 12, height: 12, borderRadius: 2, background: u.c } }), u.label)), 'urg'),
       (() => {
         // Teams on the map: one compact list that folds away (remembered per screen), with the H+1 and live-technician layers.
@@ -2732,6 +2757,7 @@ class Dispatch {
           color ? sw(color, 's') : null,
           e('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, label),
           count != null ? e('span', { style: { font: MONO, color: C.muted, flex: 'none' } }, String(count)) : null);
+        if (!this.ui.info) return null;
         return row('Map', [
           e('button', { key: 'mt', type: 'button', 'aria-expanded': open, onClick: () => { this.ui.mapOpen = !open; this.saveHidden(); },
             style: { display: 'inline-flex', alignItems: 'center', gap: 8, padding: '4px 10px', border: '1px solid ' + (open ? C.ink : C.line), borderRadius: 3, background: open ? C.bg : C.white, color: C.ink, font: SANS, cursor: 'pointer' } },
@@ -2750,7 +2776,7 @@ class Dispatch {
               btn('vx', 'Hide list ▴', () => { this.ui.mapOpen = false; this.saveHidden(); }))) : null,
         ], 'vis');
       })(),
-      row('Legend', [
+      !this.ui.info ? null : row('Legend', [
         e('span', { key: 'lgn', style: { display: 'flex', alignItems: 'center', gap: 5, font: SANS, color: C.text } }, e('span', { style: { width: 10, height: 10, borderRadius: '50%', border: '2px solid #D9480F', boxSizing: 'border-box' } }), 'Deferred H+1'),
         e('span', { key: 'lgc', style: { display: 'flex', alignItems: 'center', gap: 5, font: SANS, color: C.text } },
           e('span', { style: { position: 'relative', width: 14, height: 14, boxSizing: 'border-box', borderRadius: 3, background: 'rgba(140,140,136,.2)', border: '1.5px solid rgba(31,31,29,.25)' } },
@@ -2759,7 +2785,7 @@ class Dispatch {
           e('span', { style: { width: 14, height: 14, boxSizing: 'border-box', borderRadius: 3, background: '#FCC419', border: '1.5px solid var(--gx-ink)', font: "700 9px sans-serif", lineHeight: '11px', textAlign: 'center', color: 'var(--gx-ink)' } }, '↻'), 'Visited, customer asks to reschedule'),
         e('span', { key: 'lgd', style: { font: SANS, color: C.muted } }, 'route lines appear once the road route is loaded'),
       ], 'lgd'),
-      row('Opacity', [['cellA', 'Grid cells', 0.36], ['routeA', 'Route lines', 1]].map(([k, label, def]) => {
+      !this.ui.info ? null : row('Opacity', [['cellA', 'Grid cells', 0.36], ['routeA', 'Route lines', 1]].map(([k, label, def]) => {
         const v = cfg[k] ?? def;
         return e('label', { key: k, style: { display: 'flex', alignItems: 'center', gap: 8, font: SANS, color: C.text } }, label,
           e('input', { type: 'range', min: 0, max: 1, step: 0.05, value: v, onChange: ev => { cfg[k] = +ev.target.value; this.ver++; this.save(); this.onChange(); }, style: { width: 120, accentColor: C.ink } }),
@@ -2771,7 +2797,7 @@ class Dispatch {
       host.card('IDS ' + this.type + ' map', {
         span: 12, meta: fmtN(J.list.length) + ' open jobs · ' + G.length + ' cells of ' + cfg.gridKm + ' km',
         body: host.mapFrame(controls, ctx.mapBox, ctx.full, ctx.hideF, SANS),
-        note: 'Jobs: the latest ' + this.type + ' work order per CID by timestamp, kept only while that order is open' + (cfg.prog ? ' or in progress' : '') + ', dated within the last ' + cfg.maxAge + ' days, on ' + (cfg.blocked ? 'Active and Blocked' : 'Active') + ' accounts' + (J.skipped.old ? ' (' + fmtN(J.skipped.old) + ' older open orders left out)' : '') + '. Job score = ticket priority (' + tierTxt + ') + job type + aging (' + AGING + ' per day carried over for an internal reason) + SLA overdue booster (+' + cfg.slaB0 + ' once breached, +' + cfg.slaBd + ' per working day past it). Cell colour and rank = number of open WO in the cell (density); VIP does not change the colour. Inside each team route the highest score goes first; urgent VIP (Wiredown, Power) at the front, non-urgent VIP after the existing work. Hover a cell for its numbers.' + (J.skipped.unknown ? ' ' + fmtN(J.skipped.unknown) + ' job' + (J.skipped.unknown > 1 ? 's have' : ' has') + ' an unrecognised category and count as Low/Unknown.' : '') + (J.skipped.noPrio ? ' ' + fmtN(J.skipped.noPrio) + ' job' + (J.skipped.noPrio > 1 ? 's have' : ' has') + ' no readable priority and count as Normal.' : ''),
+        note: !this.ui.info ? null : 'Jobs: the latest ' + this.type + ' work order per CID by timestamp, kept only while that order is open' + (cfg.prog ? ' or in progress' : '') + ', dated within the last ' + cfg.maxAge + ' days, on ' + (cfg.blocked ? 'Active and Blocked' : 'Active') + ' accounts' + (J.skipped.old ? ' (' + fmtN(J.skipped.old) + ' older open orders left out)' : '') + '. Job score = ticket priority (' + tierTxt + ') + job type + aging (' + AGING + ' per day carried over for an internal reason) + SLA overdue booster (+' + cfg.slaB0 + ' once breached, +' + cfg.slaBd + ' per working day past it). Cell colour and rank = number of open WO in the cell (density); VIP does not change the colour. Inside each team route the highest score goes first; urgent VIP (Wiredown, Power) at the front, non-urgent VIP after the existing work. Hover a cell for its numbers.' + (J.skipped.unknown ? ' ' + fmtN(J.skipped.unknown) + ' job' + (J.skipped.unknown > 1 ? 's have' : ' has') + ' an unrecognised category and count as Low/Unknown.' : '') + (J.skipped.noPrio ? ' ' + fmtN(J.skipped.noPrio) + ' job' + (J.skipped.noPrio > 1 ? 's have' : ' has') + ' no readable priority and count as Normal.' : ''),
       }),
       host.card('Priority by grid cell', {
         span: 12, meta: 'densest first (most WO) · ' + (this.ui.cellsAll || G.length <= 25 ? G.length : '25 of ' + G.length) + ' cells',
@@ -2786,7 +2812,7 @@ class Dispatch {
           this.heldBox(e, P),
           this.idleBox(e),
           this.ui.layout === 'list' ? this.listView(e, P, T, B, pill, col) : this.board(e, P, T, B, pill, col),
-          this.cxList(e, P), this.fuPopup(e), this.idlePopup(e)),
+          this.cxList(e, P), this.fuPopup(e), this.idlePopup(e), this.alertTicker(e)),
         note: 'Click a team name to rename it. Within a route: started jobs, urgent VIP, then highest score first (equal scores: nearest stop), non-urgent VIP, then customers who did not answer. A planned lunch of ' + cfg.lunchMin + ' min, ' + dh(cfg.lunchAt - cfg.start) + ' after each team\u2019s shift start, is included in every ETA. Setting a job to Cancelled removes it from the plan (no team, ETA or map pin) and recalculates every route at once; it can be restored from the Cancelled WO list under the board. Setting a job to No answer moves it to the end of its team; Confirmed moves it back ahead of the unanswered jobs. Drag a card to reorder a route at any time. Drag a card to reorder a route, move it to another team or defer it to H+1; on touch screens use the arrows and the Move to list. Jobs on the way, checked in or checked out are locked (In Progress in the data is shown but not locked). Pending orders (rescheduled by dispatch) always start in H+1. Search a CID, User ID or WO number that is not on the board to see why it was left out, and add it by hand when needed. When a job is set to Checked out, type the real check-out time (hh:mm): the finish, the ETAs after it and the team\u2019s working time use the real time, and the plan is recalculated at once (every job stays in its team and order; a team that finishes early takes extra work from H+1 at the end of its route). A job checked in or on the way that runs past its projected finish pushes the next ETAs back automatically. Drive times marked "est." are straight-line estimates. The plan is shared: every screen that opens IDS shows the same board, and changes appear on the others within about 10 seconds.',
       }),
       host.card('Dispatcher change log', { span: 12, meta: this.type + ' · latest first', body: this.logView(e) }),

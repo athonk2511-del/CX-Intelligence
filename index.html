@@ -907,7 +907,7 @@ class Component extends DCLogic {
     const data = this.state.data.map;
     if (!el || !data) return;
     this._gSent = null;
-    import('./gxmap.js?v=2026-11-27a').then(M => { this.GM = M; return M.createMap(el, data, { detail: cid => this.D.loadCustomerDetail(cid) }); })
+    import('./gxmap.js?v=2026-12-01a').then(M => { this.GM = M; return M.createMap(el, data, { detail: cid => this.D.loadCustomerDetail(cid) }); })
       .then(api => { if (this.mapEl !== el) { api.destroy(); return; } this.mapApi = api; this.routeFit = null; this._admFit = null; this.syncMap(); this.syncGrid(); this.syncTrack(); this.syncAdmin(); this._planSent = undefined; this.syncPlan(); this.forceUpdate(); })
       .catch(e => { el.textContent = e.message; });
   };
@@ -1584,7 +1584,7 @@ class Component extends DCLogic {
   ensureDispatch() {
     if (this.DSPS || this.dspLoading) return;
     this.dspLoading = true;
-    Promise.all([import('./gxdispatch.js?v=2026-11-30i'), import('./gxmap.js?v=2026-11-27a')]).then(([X, M]) => {
+    Promise.all([import('./gxdispatch.js?v=2026-12-01a'), import('./gxmap.js?v=2026-12-01a')]).then(([X, M]) => {
       this.GM = this.GM || M;
       const mk = type => {
         const d = X.createDispatch({ React, map: M, type, palette: Component.TEAM_PAL, onChange: () => this.setState(s => ({ dspTick: s.dspTick + 1 })) });
@@ -1663,10 +1663,10 @@ class Component extends DCLogic {
     const rest = cards.filter(c => c !== mapCard && c !== board);
     let out;
     if (pane === 'map') {
-      // The board is hidden in Map view, but its two pop-ups (customer follow-up and technician alarm, the last two
+      // The board is hidden in Map view, but its alerts (customer follow-up form, technician alarm form and the running text, the last three
       // children of the board body) must still appear on this screen, so they move under the map.
       const kids = board.body && board.body.props ? [].concat(board.body.props.children) : [];
-      const pops = kids.slice(-2).filter(Boolean);
+      const pops = kids.slice(-3).filter(Boolean);
       out = [{ ...top, body: e('div', { style: { display: 'flex', flexDirection: 'column' } }, sw, mapCard.body, ...pops) }, ...rest.filter(c => c.title !== 'Dispatcher change log')];
     }
     else if (pane === 'board') out = [top, board, ...rest];
