@@ -101,6 +101,8 @@ function doGet(e) {
   if (!user) return gxJson_({ error: 'UNAUTHORIZED' });
   if (p.action === 'ids') return gxIdsGet_(user, p);
   if (p.action === 'track') return gxTrackGet_(user);
+  // Live work orders from GX One (wo.gs). Without that file the dashboard keeps reading the CSV files.
+  if (p.action === 'wo') return typeof gxWoGet_ === 'function' ? gxWoGet_(user, p) : gxJson_({ wo: { mode: 'off' } });
   if (p.action === 'csvls') return gxCsvList_(user, p);
   if (p.action === 'csvget') return gxCsvGet_(user, p);
   if (!gxCanReadGid_(user, p.gid)) return gxJson_({ status: 'error', errors: [{ message: 'Your account has no access to this data. Ask the dashboard admin.' }] });
@@ -123,6 +125,10 @@ function doPost(e) {
   if (!user) return gxJson_({ error: 'UNAUTHORIZED' });
   // Viewers read the IDS board and tracking; they change nothing.
   if (user.role === 'viewer' && (req.action === 'ids' || req.action === 'track' || req.action === 'ai')) return gxJson_({ error: 'View only: this account cannot change the plan.' });
+  // Live work orders: a screen that still plans from the CSV files (an old version, not reloaded) may not change the shared
+  // plan or the ETA answers.
+  if ((req.action === 'ids' || req.action === 'eta') && typeof gxWoMode_ === 'function' && gxWoMode_() === 'live' && req.src !== 'live')
+    return gxJson_({ error: 'IDS sekarang memakai data live GX One. Muat ulang (reload) halaman ini.' });
   if (req.action === 'ids') return gxIdsPost_(user, req);
   if (req.action === 'eta') return gxEtaPost_(user, req);
   if (req.action === 'track') return gxTrackPost_(user, req);

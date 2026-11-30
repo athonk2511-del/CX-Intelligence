@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-11-30 (IDS: work order live dari GX One)
+
+### Added
+
+- **IDS bisa membaca WO WWR dan WCM langsung dari API GX One** lewat proxy (`apps-script/wo.gs`), diperbarui setiap sekitar 1 menit di board dan arrivals TV. WO baru masuk plan dengan tanda BARU; WO Closed dan Cancelled keluar dari plan tanpa menunggu upload.
+- **IDS tanpa CSV**: di mode live, IDS dan arrivals TV dibangun hanya dari API WO (koordinat, nama, User ID, area, produk, status akun). Google Drive, file pelanggan, file WO, dan Google sign-in tidak dipakai di halaman IDS.
+- Begitu token dipasang di proxy, IDS langsung live (`GX_WO_MODE` = `off` untuk kembali ke file WO). Layar versi lama yang belum di-reload tidak bisa mengubah plan bersama.
+- **Mode uji (compare), opsional**: IDS tetap memakai file WO, dan admin melihat beda GX One dengan file (jumlah, WO yang hanya ada di satu sisi, beda WO Created, priority, kategori).
+- **Cek langsung di GX One** di pencarian IDS: kalau WO tidak ada di jadwal, dispatcher bisa melihat status WO terbaru per CID atau per nomor WO, berikut alasan WO itu tidak ada di IDS.
+- Baris status **LIVE dari GX One** atau **DATA LIVE TERPUTUS** di bawah kotak pencarian IDS, termasuk jumlah WO yang tidak otomatis masuk dan alasannya.
+- **WO selesai di GX One** (Closed, atau In Progress yang sudah Checked Out di aplikasi teknisi) otomatis menjadi Checked out di plan. WO itu tetap di rute sampai akhir hari supaya ETA berikutnya tetap benar.
+- **Validasi tracker dengan GX One**: kartu dan panel menampilkan check-in / check-out yang belum sesuai dengan status WO di GX One. Posisi WO tidak berubah. Check-out kemarin yang belum sesuai tampil sebagai kartu TERTAHAN di urutan team yang sama.
+- Baris status menampilkan **perubahan terakhir** (WO baru, selesai, berubah) per WWR dan WCM. Tab yang baru aktif atau kembali online langsung membaca data terbaru.
+- Pengaman: daftar tidak lengkap, status tidak dikenal, atau jumlah yang turun tiba-tiba tidak mengubah plan.
+
+### Admin
+
+- Langkah pasang di **WO_LIVE_SETUP.md**. Sampai dipasang, dashboard tetap memakai file WO seperti sebelumnya.
+
 ## 2026-11-27 c (Halaman survei responden: tampilan GX dan perbaikan logika lompat)
 
 ### Fixed

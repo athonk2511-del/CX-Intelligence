@@ -319,6 +319,246 @@ export async function gviz(gid, tq, full) {
   return out;
 }
 
+/* ---------- live work orders from GX One (apps-script/wo.gs) ----------
+   The proxy reads the GX One API with a token kept in its Script properties and answers one snapshot for every screen.
+   off: work orders come from the CSV files as before. compare: the CSV files still drive the plan and the difference is
+   shown to admins. live: the snapshot drives the plan. In live mode a failed read keeps the last good snapshot; a screen
+   that has none does not fall back to the (older) CSV files, so it can never bring closed work orders back. */
+const WO_MODE_STORE = 'gx-wo-mode';
+let woL = { mode: null, at: 0, hash: '', rows: null, counts: null, problem: null, okAt: 0 }, woLP = null;
+const woModeSaved = () => { try { return localStorage.getItem(WO_MODE_STORE) || ''; } catch (e) { return ''; } };
+let idsScreen = false;
+export function setIdsScreen(on) { idsScreen = !!on; }   // an IDS page is open: never reach for the CSV files from it
+export function woLiveInfo() { return woL; }
+export function woLiveGet() {
+  if (!woLP) woLP = (async () => {
+    const k = readKey();
+    if (!useProxy() || !k) { woL = { ...woL, mode: 'off' }; return woL; }
+    try {
+      const res = await fetch(`${PROXY_URL}?action=wo&key=${encodeURIComponent(k)}${woL.rows ? '&since=' + encodeURIComponent(woL.hash) : ''}`);
+      const text = await res.text();
+      let j; try { j = JSON.parse(text); } catch (e) { throw new Error('The proxy did not answer the live work orders (HTTP ' + res.status + ').'); }
+      const w = j && j.wo;
+      if (j && j.error === 'UNAUTHORIZED') throw new Error('Access key rejected');
+      // A proxy without wo.gs answers something else: the CSV files are used as before. A screen that was live never
+      // switches back because of such an answer, only when the proxy says off.
+      if (!w && (woL.mode === 'live' || (!woL.mode && woModeSaved() === 'live'))) throw new Error('The proxy did not answer the live work orders.');
+      const mode = w ? w.mode || 'off' : 'off';
+      try { localStorage.setItem(WO_MODE_STORE, mode); } catch (e) {}
+      if (mode === 'off') woL = { mode, at: 0, hash: '', rows: null, counts: null, problem: null, okAt: Date.now() };
+      else {
+        const rows = w.rows || (w.same && w.hash === woL.hash ? woL.rows : null);
+        let last = woL.last || {};
+        if (rows && woL.rows && w.hash !== woL.hash) { const c = woChanges(woL.rows, rows); last = { ...last }; ['WWR', 'WCM'].forEach(t => { if (c[t].add || c[t].done || c[t].upd) last[t] = { ...c[t], at: w.at }; }); }
+        woL = rows ? { mode, last, at: w.at, since: w.since || 0, hash: w.hash, rows, counts: w.counts || null, problem: w.problem || null, okAt: Date.now() } : { ...woL, mode, problem: w.problem || 'No live work orders yet.' };
+      }
+    } catch (e) { woL = { ...woL, mode: woL.mode || woModeSaved() || 'off', problem: (e && e.message) || 'failed' }; }
+    return woL;
+  })().finally(() => { woLP = null; });
+  return woLP;
+}
+// One customer ({ cid }) or one work order ({ no }) asked directly from GX One, for the IDS search.
+export async function woLookup(q) {
+  const k = readKey(); if (!useProxy() || !k) throw new Error('Not connected to the proxy.');
+  const res = await fetch(`${PROXY_URL}?action=wo&key=${encodeURIComponent(k)}&${q.cid ? 'cid=' + encodeURIComponent(q.cid) : 'no=' + encodeURIComponent(q.no)}`);
+  let j = null; try { j = JSON.parse(await res.text()); } catch (e) {}
+  const r = j && j.wo && j.wo.lookup;
+  if (!r) throw new Error(j && j.wo && j.wo.mode === 'off' ? 'The GX One connection is off.' : 'The proxy cannot search GX One yet (update wo.gs and deploy a new version).');
+  if (r.problem) throw new Error(r.problem);
+  return { at: r.at, more: !!r.more, unread: r.unread || 0, rows: r.rows.map(([wo, cid, st, cr, pr, ca, so]) => ({ wo, cid, status: st, t: woTime(cr), prio: pr || '', cat: ca || so || '' })) };
+}
+// '2026-11-30T10:30:00+08:00' (an instant), '2026-11-30 10:30:00' or '30/11/2026 10:30' (clock time, as in the CSV files).
+export function woTime(s) {
+  s = String(s == null ? '' : s).trim();
+  if (!s) return 0;
+  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i);
+  if (iso) {
+    const [, y, mo, d, h, mi, sec, z] = iso;
+    if (!z) return new Date(+y, +mo - 1, +d, +(h || 0), +(mi || 0), +(sec || 0)).getTime();
+    const off = /^z$/i.test(z) ? 0 : (z[0] === '-' ? -1 : 1) * (+z.slice(1, 3) * 60 + +z.slice(-2));
+    return Date.UTC(+y, +mo - 1, +d, +h, +mi, +(sec || 0)) - off * 60000;
+  }
+  const p = parseDMY(s); return p ? p.getTime() : 0;
+}
+// Checked Out: the technician has finished, GX One has not closed it yet. Finished for the IDS (2026-11-30).
+const woState = st => st === 'Closed' || st === 'Checked Out' ? 2 : st === 'Open' ? 0 : 1;
+// Latest work order per CID from a snapshot, in the shape of loadWiredown. Cancelled ones are left out, as with the CSV.
+export function woLiveMaps(rows) {
+  const out = { WWR: new Map(), WCM: new Map(), all: new Map(), fin: new Map() };
+  (rows || []).forEach(([wo, cid, st, cr, pr, ca, so, dw, brn, fin]) => {
+    const ty = wo.slice(0, 3), by = out[ty]; if (!by) return;
+    out.all.set(wo, st);
+    if (st === 'Cancelled') return;
+    const x = { state: woState(st), wo, raw: st, t: woTime(cr), n: 1, prio: pr || '', cat: ca || '', prob: so || '', pend: st === 'Pending', br: brn || '', live: true, cid, fin: +fin || 0 };
+    if (x.state === 2 && x.fin) out.fin.set(wo, x);
+    const e = by.get(cid);
+    if (!e) { by.set(cid, x); return; }
+    const n = e.n + 1;
+    if (x.t > e.t || (x.t === e.t && x.state < e.state)) by.set(cid, { ...x, n }); else e.n = n;
+  });
+  return out;
+}
+// The CSV work orders with the live list on top. Live wins for every CID it lists; a CSV work order that is still open
+// in the (older) file but no longer open in GX One counts as closed. A newer closed order of the CSV stays the latest.
+export function woOverlay(base, rows, since = 0) {
+  const L = woLiveMaps(rows), out = { ...base, src: 'api', WWR: new Map(), WCM: new Map(), fin: L.fin };
+  ['WWR', 'WCM'].forEach(ty => {
+    base[ty].forEach((w, cid) => {
+      if (w.state > 1) { out[ty].set(cid, w); return; }
+      const st = L.all.get(String(w.wo || '').toUpperCase());
+      // Older than the live list reaches: GX One was not asked about it, so the CSV state stays.
+      out[ty].set(cid, (st && st !== 'Closed' && st !== 'Cancelled' && st !== 'Checked Out') || (!st && w.t < since) ? w : { ...w, state: 2, pend: false, raw: st || 'Not open in GX One' });
+    });
+    L[ty].forEach((x, cid) => {
+      const b = out[ty].get(cid);
+      const sameWo = b && String(b.wo || '').toUpperCase() === x.wo;
+      if (b && !sameWo && b.state === 2 && b.t > x.t && base[ty].get(cid).state === 2) return;
+      out[ty].set(cid, { ...x, n: Math.max(x.n, b ? b.n : 0) });
+    });
+  });
+  return out;
+}
+// What changed between two snapshots, per type: the visible proof that the live data moves.
+export function woChanges(old, rows) {
+  const was = new Map((old || []).map(r => [r[0], r])), out = { WWR: { add: 0, done: 0, upd: 0 }, WCM: { add: 0, done: 0, upd: 0 } };
+  const fin = st => st === 'Closed' || st === 'Cancelled' || st === 'Checked Out';
+  (rows || []).forEach(r => {
+    const o = out[r[0].slice(0, 3)], w = was.get(r[0]); was.delete(r[0]); if (!o) return;
+    if (!w) { if (!fin(r[2])) o.add++; } else if (fin(r[2]) && !fin(w[2])) o.done++; else if (r[2] !== w[2] || (r[10] || '') !== (w[10] || '') || r[4] !== w[4] || r[5] !== w[5]) o.upd++;
+  });
+  was.forEach(w => { const o = out[w[0].slice(0, 3)]; if (o && !fin(w[2])) o.done++; });
+  return out;
+}
+// How the live list differs from the CSV files (compare mode; work orders created in the last 30 days).
+export function woCompare(base, rows, since = 0) {
+  const L = woLiveMaps(rows), r = {};
+  ['WWR', 'WCM'].forEach(ty => {
+    const api = new Map(), csv = new Map();
+    L[ty].forEach(x => { if (x.state < 2 && x.t >= since) api.set(x.wo, x); });
+    base[ty].forEach(w => { if (w.state < 2 && w.t >= since && L.all.get(String(w.wo || '').toUpperCase()) !== 'Checked Out') csv.set(String(w.wo || '').toUpperCase(), w); });
+    const both = [...api.keys()].filter(k => csv.has(k));
+    r[ty] = { api: api.size, csv: csv.size, both: both.length,
+      onlyApi: [...api.keys()].filter(k => !csv.has(k)), onlyCsv: [...csv.keys()].filter(k => !api.has(k)),
+      time: both.filter(k => { const d = Math.abs(api.get(k).t - csv.get(k).t); return d > 120000; }),
+      prio: both.filter(k => String(api.get(k).prio).toLowerCase() !== String(csv.get(k).prio || '').toLowerCase().replace(/^-$/, '')),
+      cat: both.filter(k => String(api.get(k).cat).toLowerCase() !== String(csv.get(k).cat || '').toLowerCase().replace(/^-$/, '')) };
+  });
+  return r;
+}
+// The map data with the newest snapshot: same customers (and the same typed arrays the map drew), new work orders.
+function woApply(m, base, live) {
+  const on = live.mode === 'live' && live.rows, all = on ? woOverlay(base, live.rows, live.since || 0) : base;
+  const key = live.mode + '|' + live.hash + '|' + (live.rows ? 1 : 0);
+  ['WWR', 'WCM'].forEach(ty => {
+    const st = ty === 'WWR' ? m.wd : m.cm, info = ty === 'WWR' ? m.wdInfo : m.cmInfo;
+    let hit = 0;
+    for (let i = 0; i < m.count; i++) { const w = all[ty].get(String(m.cid[i]).replace(/\D/g, '')); st[i] = w ? w.state : -1; info[i] = w; if (w) hit++; }
+    if (ty === 'WWR') { m.wdTotal = all.WWR.size; m.wdMatched = hit; } else { m.cmTotal = all.WCM.size; m.cmMatched = hit; }
+  });
+  m.woBy = { WWR: all.WWR, WCM: all.WCM };
+  m.woKey = key;
+  if (on) {
+    m.woFin = all.fin;
+    m.woSrc = 'api'; m.woUpdated = live.at; m.loadedAt = live.at; m.woProblem = null;
+    const has = new Set(Array.from({ length: m.count }, (x, i) => String(m.cid[i]).replace(/\D/g, '')));
+    m.woNoCust = { WWR: 0, WCM: 0 };
+    ['WWR', 'WCM'].forEach(ty => all[ty].forEach((w, cid) => { if (w.live && w.state < 2 && !has.has(cid)) m.woNoCust[ty]++; }));
+  } else if (live.mode === 'live') m.woProblem = 'Live work orders from GX One could not be read: ' + String(live.problem || 'no data').replace(/\.+$/, '') + '.';
+  // Status of each work order in GX One, to check what the tracker says (live and compare).
+  m.woRep = live.rows ? new Map(live.rows.map(r => [r[0], { st: r[2], rep: r[10] || '' }])) : null;
+  m.woLive = { mode: live.mode, last: live.last || {}, at: live.at, problem: live.problem, counts: live.counts, diff: live.mode === 'compare' && live.rows ? woCompare(base, live.rows, Date.now() - 30 * 864e5) : null };
+  return m;
+}
+/* ---------- IDS without any CSV (live mode, 2026-11-30) ----------
+   In live mode the IDS pages and the arrivals TV are built only from the GX One work orders: coordinates, customer name,
+   user ID, area, product and account status come with each work order. Nothing is read from Google Drive or the sheet.
+   One point per CID. Points are only ever added while the page is open, so a point keeps its index and the drawn map
+   follows the same arrays. */
+const acctIdx = s => /^blocked/i.test(s) ? 1 : /terminat/i.test(s) ? 2 : !s || /^active$/i.test(s) ? 0 : -1;
+export function idsFromRows(live, prev) {
+  const S = (prev && prev._S) || { n: 0, ix: new Map(), pm: new Map(), bm: new Map(), products: [], branches: [],
+    lat: [], lng: [], status: [], product: [], branch: [], cid: [], uid: [], name: [], area: [], variant: [], start: [], blockAt: [], endAt: [], mrc: [], wd: [], wdInfo: [], cm: [], cmInfo: [] };
+  const rows = live.rows || [], none = { WWR: new Map(), WCM: new Map(), events: [] };
+  const all = live.rows ? woOverlay(none, rows, live.since || 0) : { ...none, fin: new Map() };
+  const at = (list, map, key, mk) => { if (!map.has(key)) { map.set(key, list.length); list.push(mk(key, list.length)); } return map.get(key); };
+  // Newest work order of a customer last, so its location and account status are the ones used.
+  const noMap = { WWR: { loc: 0, st: {} }, WCM: { loc: 0, st: {} } }, best = new Map();
+  rows.slice().sort((a, b) => woTime(a[3]) - woTime(b[3])).forEach(r => best.set(r[1], r));
+  best.forEach((r, cid) => {
+    const si = acctIdx(String(r[18] || '').trim()), ok = r[11] != null && r[12] != null && si >= 0;
+    if (!ok && !S.ix.has(cid)) return;
+    let i = S.ix.get(cid);
+    if (i == null) {
+      i = S.n; S.ix.set(cid, i);
+      S.cid[i] = cid; S.start[i] = NaN; S.blockAt[i] = NaN; S.endAt[i] = NaN; S.mrc[i] = 0; S.wd[i] = -1; S.cm[i] = -1;
+    }
+    if (ok) { S.lat[i] = r[11]; S.lng[i] = r[12]; S.status[i] = si; }
+    S.uid[i] = r[13] || S.uid[i] || ''; S.name[i] = r[14] || S.name[i] || ''; S.area[i] = r[15] || S.area[i] || ''; S.variant[i] = r[17] || '';
+    S.product[i] = at(S.products, S.pm, r[16] || 'Unknown', (key, n) => ({ key, color: PRODUCT_COLORS[key] || PRODUCT_EXTRA[n % PRODUCT_EXTRA.length] }));
+    S.branch[i] = at(S.branches, S.bm, String(r[8] || 'Unknown').replace(/^GlobalXtreme\s*/i, '').trim() || 'Unknown', k => k);
+    if (i === S.n) S.n++;
+  });
+  let wdMatched = 0, cmMatched = 0;
+  for (let i = 0; i < S.n; i++) {
+    const w = all.WWR.get(S.cid[i]), c = all.WCM.get(S.cid[i]);
+    S.wd[i] = w ? w.state : -1; S.wdInfo[i] = w; S.cm[i] = c ? c.state : -1; S.cmInfo[i] = c;
+    if (w) wdMatched++; if (c) cmMatched++;
+  }
+  ['WWR', 'WCM'].forEach(ty => all[ty].forEach((w, cid) => {
+    if (w.state > 1 || S.ix.has(cid)) return;
+    const r = best.get(cid), st = String((r && r[18]) || '').trim();
+    if (r && acctIdx(st) < 0) noMap[ty].st[st] = (noMap[ty].st[st] || 0) + 1; else noMap[ty].loc++;
+  }));
+  const m = {
+    idsOnly: true, _S: S, lat: S.lat, lng: S.lng, status: S.status, product: S.product, branch: S.branch, cid: S.cid, uid: S.uid, name: S.name, area: S.area, variant: S.variant,
+    start: S.start, blockAt: S.blockAt, endAt: S.endAt, mrc: S.mrc, wd: S.wd, wdInfo: S.wdInfo, cm: S.cm, cmInfo: S.cmInfo, products: S.products, branches: S.branches,
+    statuses: MAP_STATUS, wdStatuses: WD_STATUS, wdTotal: all.WWR.size, wdMatched, cmTotal: all.WCM.size, cmMatched, noCoord: [], wo: { n: 0, pt: new Int32Array(0), type: new Uint8Array(0), t: new Float64Array(0) },
+    woBy: { WWR: all.WWR, WCM: all.WCM }, woFin: all.fin, woNoMap: noMap, woKey: live.mode + '|' + live.hash + '|' + (live.rows ? 1 : 0),
+    woRep: live.rows ? new Map(rows.map(r => [r[0], { st: r[2], rep: r[10] || '' }])) : null,
+    woSrc: live.rows ? 'api' : 'none', woUpdated: live.at || 0, loadedAt: live.at || Date.now(),
+    woProblem: live.rows ? null : 'Live work orders from GX One could not be read: ' + String(live.problem || 'no data').replace(/\.+$/, '') + '.',
+    woLive: { mode: live.mode, last: live.last || {}, at: live.at, problem: live.problem, counts: live.counts, diff: null },
+  };
+  // A drawn map keeps the first object: it must see points added later.
+  Object.defineProperty(m, 'count', { get: () => S.n, enumerable: false });
+  return m;
+}
+export function woLiveOn() { return (woL.mode || woModeSaved()) === 'live'; }
+// Data of the IDS pages: GX One only in live mode, the customer and work-order files otherwise.
+export async function loadIds() { const live = await woLiveGet(); return live.mode === 'live' ? idsFromRows(live) : loadMap(); }
+// The period and branch lists for a screen that opens on an IDS page in live mode, where no ticket file is read.
+export async function idsIndex() {
+  const live = await woLiveGet(), d = new Date(), sort = d.getFullYear() * 12 + d.getMonth() + 1, n = new Map();
+  if (live.mode !== 'live') return null;
+  (live.rows || []).forEach(r => { if (r[8]) n.set(r[8], (n.get(r[8]) || 0) + 1); });
+  stats.lastSync = new Date();
+  return { lite: true, unreadable: 0, future: 0, nowKey: sort, totalAllTime: 0,
+    periods: [{ key: String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear(), label: MONTHS[d.getMonth()] + ' ' + d.getFullYear(), short: MON3[d.getMonth()] + ' ' + d.getFullYear(), total: 0, sort }],
+    branches: [...n.entries()].sort((a, b) => b[1] - a[1]).map(([key, value]) => ({ key, label: key.replace(/^GlobalXtreme\s*/, ''), value })) };
+}
+// New map data when the live snapshot changed, the same object when nothing changed, null when a full load is needed.
+export async function woRefresh(m) {
+  if (m && m.idsOnly) {
+    const live = await woLiveGet();
+    if (live.mode !== 'live') return null;
+    if (live.mode + '|' + live.hash + '|' + (live.rows ? 1 : 0) !== m.woKey) return idsFromRows(live, m);
+    m.woLive.last = live.last || {}; m.woLive.at = live.at; m.woLive.problem = live.problem; m.woLive.counts = live.counts;
+    if (live.rows) { m.woUpdated = live.at; m.loadedAt = live.at; }
+    return m;
+  }
+  if (!m || !m.woBase) return null;
+  const was = m.woLive && m.woLive.mode, live = await woLiveGet();
+  // Switched to or from live: the source of the plan changes, so load everything again.
+  if ((was === 'live') !== (live.mode === 'live')) return null;
+  const key = live.mode + '|' + live.hash + '|' + (live.rows ? 1 : 0);
+  if (key === m.woKey) {
+    if (m.woLive) { m.woLive.last = live.last || {}; m.woLive.at = live.at; m.woLive.problem = live.problem; }
+    if (m.woSrc === 'api') { m.woUpdated = live.at; m.loadedAt = live.at; }
+    return m;
+  }
+  return woApply({ ...m }, m.woBase, live);
+}
+
 const esc = v => String(v).replace(/'/g, "\\'");
 const num = v => (typeof v === 'number' ? v : Number(v) || 0);
 
@@ -1292,7 +1532,7 @@ export async function loadMap() {
   const where = " where G = 'Active' or G = 'Blocked' or G = 'Termination' or G = 'Termination in Progress'";
   const STEP = 20000;
   const get = k => gviz(TABS.customers, `select F, G, I, M, C, E, A, H, N, J, K, L, O, P${where} limit ${STEP} offset ${k * STEP}`, true).then(r => r.rows);
-  const wdP = loadWiredown();
+  const wdP = loadWiredown(), liveP = woLiveGet();
   const chunks = [];
   for (let k = 0; k < 6; k += 2) chunks.push(...await Promise.all([k, k + 1].map(get)));
   for (let k = chunks.length; chunks[k - 1].length === STEP; k++) chunks.push(await get(k));
@@ -1333,17 +1573,25 @@ export async function loadMap() {
   const evs = (woAll.events || []).filter(e => ptOf.has(e[0]));
   const wo = { n: evs.length, pt: Int32Array.from(evs, e => ptOf.get(e[0])), type: Uint8Array.from(evs, e => e[1]), t: Float64Array.from(evs, e => e[2]) };
   const products = [...prodMap.keys()].map((key, i) => ({ key, color: PRODUCT_COLORS[key] || PRODUCT_EXTRA[i % PRODUCT_EXTRA.length] }));
-  return {
+  const live = await liveP;
+  return woApply({
+    woBase: { WWR: wdBy, WCM: cmBy },
     loadedAt: Date.now(), woSrc: woAll.src === 'wo' ? 'csv' : 'sheet', woProblem: woProblem() || (woAll.failed ? 'Work orders could not be read: ' + woAll.failed : null),
     start: start.subarray(0, j), blockAt: blockAt.subarray(0, j), endAt: endAt.subarray(0, j), mrc: mrc.subarray(0, j), wo,
     count: j, lat: lat.subarray(0, j), lng: lng.subarray(0, j), status: st.subarray(0, j), product: pr.subarray(0, j), branch: br.subarray(0, j), cid: cid.slice(0, j), uid: uid.slice(0, j), name: name.slice(0, j), area: area.slice(0, j), variant: variant.slice(0, j),
     wd, wdInfo, wdStatuses: WD_STATUS, wdTotal: wdBy.size, wdMatched, cm, cmInfo, cmTotal: cmBy.size, cmMatched,
     woBy: { WWR: wdBy, WCM: cmBy }, woUpdated: woAll.src === 'wo' && csvInfo.updated ? csvInfo.updated.wo || 0 : 0,
     noCoord, products, branches: [...brMap.keys()], statuses: MAP_STATUS,
-  };
+  }, { WWR: wdBy, WCM: cmBy }, live);
 }
 
 export async function loadCustomerDetail(cid) {
+  // Live: the customer of a work order, as GX One has it. The CSV is not read.
+  if (woLiveOn()) {
+    const k = String(cid).replace(/\D/g, ''), L = (woL.rows || []).filter(r => r[1] === k).sort((a, b) => woTime(b[3]) - woTime(a[3]))[0];
+    if (L) return { name: L[14], area: L[15], variant: L[17], start: '', expiry: '', status: L[18] || 'Active', branch: L[8], coord: L[11] != null ? L[11] + ', ' + L[12] : '', uid: L[13], product: L[16] };
+    if (idsScreen) return null;
+  }
   const r = await gviz(TABS.customers, `select A, H, N, J, L, G, C, I, E, M where F = ${Number(cid)} limit 1`);
   const x = r.rows[0];
   return x ? { name: x[0], area: x[1], variant: x[2], start: x[3], expiry: x[4], status: x[5], branch: x[6], coord: x[7] || '', uid: x[8] || '', product: x[9] || '' } : null;
@@ -1644,7 +1892,7 @@ export async function idsGet(type, since) {
 }
 export async function idsPost(body) {
   const k = readKey();
-  const res = await fetch(PROXY_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'ids', key: k, ...body }) });
+  const res = await fetch(PROXY_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'ids', key: k, src: woL.mode || 'off', ...body }) });
   const text = await res.text();
   let out; try { out = JSON.parse(text); } catch (e) { throw new Error('The proxy did not answer the shared plan request.'); }
   if (out.error) throw new Error(out.error === 'UNAUTHORIZED' ? 'Access key rejected' : out.error);
@@ -1654,7 +1902,7 @@ export async function idsPost(body) {
 // ETA snapshot of today's plan for the DotAI ETA API (roles.gs, action 'eta'). An older proxy answers an error: ignored.
 export async function etaPost(body) {
   const k = readKey(); if (!k || !useProxy()) return null;
-  const res = await fetch(PROXY_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'eta', key: k, ...body }) });
+  const res = await fetch(PROXY_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'eta', key: k, src: woL.mode || 'off', ...body }) });
   let out = null; try { out = JSON.parse(await res.text()); } catch (e) { out = null; }
   if (!out || out.error) throw new Error((out && out.error) || 'The proxy did not answer the ETA snapshot.');
   return out;

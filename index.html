@@ -244,8 +244,16 @@ class Component extends DCLogic {
     const wait = ev.complete ? 0 : Math.max(0, 2500 - (Date.now() - (this._csvLast || 0)));
     this._csvT = setTimeout(() => { this._csvT = null; this._csvDue = false; this._csvLast = Date.now(); this.softReload(); }, wait);
   }
+  // Ticket index, or the short one when an IDS page opens in live mode (no CSV, no Google sign-in). When the ticket files
+  // cannot be read at all, the live IDS still opens.
+  async bootIndex(view) {
+    const D = this.D;
+    if (D.idsIndex && this.isDsp(view)) { const x = await D.idsIndex(); if (x) return x; }
+    try { return await D.loadIndex(); }
+    catch (e) { const x = D.idsIndex ? await D.idsIndex().catch(() => null) : null; if (x) return x; throw e; }
+  }
   async softReload() {
-    const D = this.D; if (!D || !this.state.index) return;
+    const D = this.D; if (!D || !this.state.index || this.state.index.lite) return;
     try {
       const index = await D.loadIndex();
       this.stale = new Set(Object.keys(this.state.data).filter(k => k !== 'map'));
@@ -254,10 +262,14 @@ class Component extends DCLogic {
   }
   isStale(k) { return !!(this.stale && this.stale.has(k)); }
 
-  componentWillUnmount() { if (this.offCsv) this.offCsv(); clearTimeout(this._csvT); window.removeEventListener('resize', this.onResize); window.removeEventListener('keydown', this.onUndoKey); document.removeEventListener('fullscreenchange', this.onFsChange); if (this.mapApi) this.mapApi.destroy(); if (this.track) this.track.stop(); clearInterval(this.playTimer); }
+  componentWillUnmount() { clearInterval(this._woT); document.removeEventListener('visibilitychange', this.onWake); window.removeEventListener('online', this.onWake); if (this.offCsv) this.offCsv(); clearTimeout(this._csvT); window.removeEventListener('resize', this.onResize); window.removeEventListener('keydown', this.onUndoKey); document.removeEventListener('fullscreenchange', this.onFsChange); if (this.mapApi) this.mapApi.destroy(); if (this.track) this.track.stop(); clearInterval(this.playTimer); }
 
   async componentDidMount() {
     window.addEventListener('resize', this.onResize);
+    this._woT = setInterval(this.woPoll, 60000);
+    // A tab that slept or a connection that came back reads the live work orders at once.
+    this.onWake = () => { if (document.visibilityState !== 'hidden' && Date.now() - (this._woPollAt || 0) > 15000) this.woPoll(); };
+    document.addEventListener('visibilitychange', this.onWake); window.addEventListener('online', this.onWake);
     this.navTimer = setTimeout(() => this.setState({ navOpen: false }), 3000);
     this.onUndoKey = ev => {
       if (this.state.view !== 'map' || !(ev.ctrlKey || ev.metaKey) || ev.shiftKey || String(ev.key).toLowerCase() !== 'z') return;
@@ -269,7 +281,7 @@ class Component extends DCLogic {
     window.addEventListener('keydown', this.onUndoKey);
     document.addEventListener('fullscreenchange', this.onFsChange);
     try {
-      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-11-27a'), import('./gxcharts-v2.js?v=2026-11-27a')]);
+      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-11-30h'), import('./gxcharts-v2.js?v=2026-11-27a')]);
       this.D = D; this.charts = C.makeCharts(React); this.PAL = C.PALETTE;
       D.setSheetUrl(this.props.sheetUrl);
       if (D.onCsvProgress) this.offCsv = D.onCsvProgress(ev => this.onCsvBatch(ev));
@@ -279,7 +291,7 @@ class Component extends DCLogic {
       if (me.role !== 'admin') { if (D.useProxyDrive) D.useProxyDrive(); else if (D.setDrive) D.setDrive(false); }
       const view = this.canSee(this.state.view, me) ? this.state.view : this.firstView(me);
       this.setState({ me, view });
-      const index = await D.loadIndex();
+      const index = await this.bootIndex(view);
       const current = index.periods.find(p => p.sort <= index.nowKey);
       const period = current ? current.key : 'all';
       this.setState({ index, period }, () => this.load());
@@ -309,6 +321,19 @@ class Component extends DCLogic {
   async load() {
     const { view } = this.state;
     const k = this.key(view);
+    if (this.D.setIdsScreen) this.D.setIdsScreen(this.isDsp(view));
+    // A screen opened on IDS in live mode has no ticket index yet: the other menus need it.
+    if (this.state.index && this.state.index.lite && !this.isDsp(view)) {
+      this.setState({ busy: true, error: null });
+      try { const index = await this.D.loadIndex(); this.setState({ index }, () => this.load()); } catch (e) { this.setState({ busy: false, error: e.message }); }
+      return;
+    }
+    // Customer map (customer file) and live IDS (GX One only) are different data under one key.
+    const dm = this.state.data.map;
+    if (dm && k === this.key('dispatch') && !!dm.idsOnly !== (this.isDsp(view) && this.D.woLiveOn())) {
+      this.setState(s => { const data = { ...s.data }; delete data.map; return { data }; }, () => this.load());
+      return;
+    }
     const soft = this.isStale(k);
     if (this.state.data[k] && !soft) { this.setState({ busy: false }); this.ensureTrends(view); this.ensureAgents(view); return; }
     if (soft) this.stale.delete(k);
@@ -329,10 +354,10 @@ class Component extends DCLogic {
       intracity: () => D.loadGrowth('intracity'),
       churnRisk: () => this.loadChurn(),
       map: () => D.loadMap(),
-      dispatch: () => D.loadMap(),
-      dispatchWcm: () => D.loadMap(),
-      dispatchArr: () => D.loadMap(),
-      dispatchWcmArr: () => D.loadMap(),
+      dispatch: () => D.loadIds(),
+      dispatchWcm: () => D.loadIds(),
+      dispatchArr: () => D.loadIds(),
+      dispatchWcmArr: () => D.loadIds(),
       roles: () => D.users('list').catch(e => ({ error: e.message })),
       none: () => Promise.resolve({}),
       surveys: () => Promise.resolve({}),
@@ -1559,11 +1584,12 @@ class Component extends DCLogic {
   ensureDispatch() {
     if (this.DSPS || this.dspLoading) return;
     this.dspLoading = true;
-    Promise.all([import('./gxdispatch.js?v=2026-11-27a'), import('./gxmap.js?v=2026-11-27a')]).then(([X, M]) => {
+    Promise.all([import('./gxdispatch.js?v=2026-11-30g'), import('./gxmap.js?v=2026-11-27a')]).then(([X, M]) => {
       this.GM = this.GM || M;
       const mk = type => {
         const d = X.createDispatch({ React, map: M, type, palette: Component.TEAM_PAL, onChange: () => this.setState(s => ({ dspTick: s.dspTick + 1 })) });
         d.detail = cid => this.D.loadCustomerDetail(cid);   // customer lookup for "why is this WO not in IDS"
+        if (this.D && this.D.woLookup) d.lookup = q => this.D.woLookup(q);   // search in GX One
         d.onLocate = i => { if (this.mapApi) this.mapApi.focus(i); if (this.mapFrameEl) this.mapFrameEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
         d.onPan = (lat, lng) => { if (this.mapApi && this.mapApi.panTo) this.mapApi.panTo(lat, lng, 16); if (this.mapFrameEl) this.mapFrameEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
         // One shared plan for everyone, kept by the Apps Script proxy.
@@ -2139,7 +2165,7 @@ class Component extends DCLogic {
     this.D.clearCache();
     this.setState({ data: {}, swapBy: {}, blockedBy: {} }, async () => {
       try {
-        const index = await this.D.loadIndex();
+        const index = await this.bootIndex(this.state.view);
         this.setState({ index }, () => this.load());
       } catch (e) { this.setState({ error: e.message, busy: false }); }
     });
@@ -2148,11 +2174,34 @@ class Component extends DCLogic {
   go = view => { if (!this.canSee(view)) return; if (this.DSPS && !this.isDsp(view)) Object.values(this.DSPS).forEach(d => { d.active = false; }); if (this.DSPS && !this.isArr(view)) Object.values(this.DSPS).forEach(d => { d.arrOn = false; }); this.setState({ view }, () => this.load()); };
   // The shared IDS plan was built from newer work-order data than this screen holds: reload the data once.
   idsBehind() {
-    const now = Date.now();
+    const now = Date.now(), m = this.state.data.map;
+    if (m && (m.woSrc === 'api' || m.idsOnly)) {
+      // Live: a newer snapshot is one call away. After 3 minutes behind (a plan stamped by a wrong clock) go on.
+      if (now - (this._woBehindLast || 0) > 60000) this._woBehindAt = now;
+      this._woBehindLast = now;
+      if (now - this._woBehindAt > 180000 && this.DSP) this.DSP.skewOK = true;
+      if (now - (this._woPollAt || 0) > 10000) this.woPoll();
+      return;
+    }
     if (now - (this._idsRefreshAt || 0) < 120000) { if (this.DSP) this.DSP.skewOK = true; return; }
     this._idsRefreshAt = now;
     setTimeout(() => { this.D.clearCache(); this.setState(s => { const data = { ...s.data }; delete data.map; return { data }; }, () => this.load()); }, 0);
   }
+
+  // Live work orders (GX One): every 60 seconds while an IDS page is open, also in a background tab (arrivals TV).
+  woPoll = async () => {
+    const m = this.state.data.map;
+    if (this._woBusy || !m || !this.D || !this.D.woRefresh || !this.isDsp()) return;
+    this._woBusy = true; this._woPollAt = Date.now();
+    try {
+      const n = await this.D.woRefresh(m);
+      if (this.state.data.map !== m) return;
+      if (n === null) { this.D.clearCache(); this.setState(s => { const data = { ...s.data }; delete data.map; return { data }; }, () => this.load()); return; }
+      if (n !== m && this.DSPS) Object.values(this.DSPS).forEach(d => { d.skewOK = false; });
+      this.setState(s => ({ data: { ...s.data, map: n }, dspTick: s.dspTick + 1 }));
+    } catch (e) { console.warn('Live work orders:', e.message); }
+    finally { this._woBusy = false; }
+  };
 
   /* ---------- users and roles ---------- */
   // Menus a non-admin can be given. Role management itself is admin only.

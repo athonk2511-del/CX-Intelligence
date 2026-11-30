@@ -1,0 +1,98 @@
+# WO live dari GX One: cara pasang
+
+IDS membaca work order WWR dan WCM langsung dari API GX One lewat proxy Apps Script. Token hanya ada di Script properties, tidak di browser, repo, atau URL.
+
+Di mode `live`, IDS dan TV arrivals **tidak memakai CSV Google Drive sama sekali**: koordinat, nama, User ID, area, produk, dan status akun pelanggan diambil dari API WO.
+
+Alur: GX One → Apps Script (`wo.gs`, satu snapshot sekitar 1 menit untuk semua layar) → IDS (cek setiap 60 detik).
+
+| Endpoint GX One | Dipakai untuk | Kapan dipanggil |
+| --- | --- | --- |
+| `GET /work-orders` | Sumber plan IDS. Dibaca per jenis (WWR, WCM) dan status (Open, In Progress, Pending), 200 baris per halaman | Sekitar 1 menit sekali, satu pembacaan untuk semua layar |
+| `GET /work-orders/cid/:cid` | Pencarian: semua WO satu pelanggan | Saat dispatcher klik **Cek langsung di GX One** |
+| `GET /work-orders/:woNumber` | Pencarian: status satu WO | Saat dispatcher klik **Cek langsung di GX One** |
+
+## 1. Pasang di Apps Script
+
+1. Editor proxy → **+** → **Script** → nama `wo` → tempel seluruh isi `apps-script/wo.gs` → Save.
+2. Ganti isi file `roles` dengan `apps-script/roles.gs` terbaru (hanya bertambah satu baris rute `action=wo`).
+3. **Project Settings → Script properties → Add script property**: `GX_WO_TOKEN` = token internal GX One, persis seperti nilai header `Authorization`. Jangan kirim token lewat chat atau simpan di repo.
+
+## 2. Tes API
+
+Pilih fungsi **gxWoTest** → **Run**. Kalau diminta izin, setujui (Apps Script perlu izin memanggil layanan luar). Buka **Execution log**:
+
+- **Search by cid** dan **Search by WO number** harus OK. Keduanya mengetes endpoint pencarian.
+- Baris terakhir **OK**: lanjut ke langkah 3.
+- **PROBLEMS**: salin log itu ke Claude. Log hanya berisi nama field, tipe, dan nilai status/priority/kategori/cabang, tanpa data pelanggan. Cek juga **Account status** (nilai yang dikenal: Active, Blocked, Termination), **Form of user id**, dan **Without usable coordinates**.
+
+Pengaturan kalau bentuk API berbeda (Script properties, tanpa ubah kode):
+
+| Property | Contoh | Kapan dipakai |
+| --- | --- | --- |
+| `GX_WO_QUERY` | `companyOfficeIds=1` | Filter tambahan, misalnya hanya cabang Bali (1). Malang 4, Balikpapan 2 |
+| `GX_WO_DAYS` | `60` | Umur WO open yang dibaca (hari). Default 60, harus lebih besar dari max age IDS |
+| `GX_WO_MAP` | `{"cid":"customer.code","statusValues":{"3":"In Progress"}}` | Nama field atau kode status berbeda. Kunci: wo, cid, status, created, prio, cat, sol, dow, branch |
+
+## 3. Deploy dan live
+
+Urutannya penting:
+
+1. Upload `index.html`, `gxdata.js`, `gxdispatch.js` ke repo dan hosting dashboard. IDS masih memakai file WO.
+2. **Reload semua layar IDS dan TV arrivals** supaya memakai versi baru.
+3. Pastikan **gxWoTest** OK, lalu **Deploy → Manage deployments → Edit → New version → Deploy**. Dalam sekitar 1 menit IDS menjadi **LIVE dari GX One**.
+
+Layar versi lama yang belum di-reload tidak bisa menyimpan plan atau mengirim ETA, dan menampilkan pesan untuk reload.
+
+| `GX_WO_MODE` | Arti |
+| --- | --- |
+| kosong atau `live` | IDS memakai GX One (default setelah token diisi) |
+| `off` | Kembali ke file WO. Upload file WO terbaru dulu |
+| `compare` | IDS memakai file WO, admin melihat bedanya dengan GX One |
+
+Mode bisa diubah kapan saja tanpa deploy ulang.
+
+## Pengaman
+
+- Daftar tidak lengkap, status tidak dikenal, priority tidak terbaca, atau daftar kosong: snapshot ditolak, IDS tetap memakai yang terakhir dan menampilkan alasannya.
+- WO yang hilang dari daftar dicek satu per satu ke GX One. WO hanya keluar dari plan kalau GX One menyatakan Closed, Cancelled, atau tidak mengenal nomornya.
+- Jumlah WO open turun lebih dari separuh: baru dipakai setelah tiga kali baca berturut-turut.
+- API putus: IDS memakai data terakhir dan menampilkan **DATA LIVE TERPUTUS**. Layar yang baru dibuka tanpa data menyembunyikan board dan tidak mundur ke file lama. Kalau putus lama: upload file WO terbaru, lalu set `off`.
+
+## Pencarian langsung
+
+Tombol **Cek langsung di GX One** muncul di kotak pencarian IDS (mode `compare` dan `live`) kalau WO tidak ada di jadwal dan yang dicari CID lengkap, nomor WO lengkap, atau satu pelanggan saja. Hasilnya hanya penjelasan dan tidak mengubah plan. Pencarian yang sama dijawab dari cache selama 30 detik.
+
+## WO selesai
+
+- **In Progress + Checked Out** (aplikasi teknisi) dianggap selesai, sama seperti Closed. Hanya berlaku di mode `live`.
+- WO yang selesai hari ini tetap di rute team sebagai Checked out sampai akhir hari, supaya ETA WO berikutnya dihitung dari jam dan lokasi selesai yang benar. WO Cancelled langsung keluar.
+- Jam selesai memakai `updatedAt` GX One saat WO pertama kali terlihat selesai. Kalau tracker atau dispatcher sudah mengisi check-out, jam itu yang dipakai.
+- Dispatcher masih bisa mengembalikan status hari itu. Kunjungan ulang setelah Checked Out memakai WO baru dari dispatcher.
+- In Progress yang belum Checked Out berarti pekerjaan masih berlangsung, jadi tetap di plan.
+
+## Validasi tracker dengan GX One
+
+- Check-in dan check-out tetap dari tracker (atau dispatcher). GX One hanya mencocokkan: kartu menampilkan **sesuai** atau **belum sesuai**, setelah jeda 10 menit. Berlaku di mode `compare` dan `live`.
+- Yang belum sesuai terdaftar di panel **VALIDASI GX ONE**. Posisi WO di rute tidak berubah.
+- Check-out kemarin yang belum Checked Out atau Closed di GX One (mode `live`): kartu **TERTAHAN** tetap di urutan team yang sama, tanpa ETA dan durasi, dan tidak ikut Re-plan. Kartu hilang sendiri setelah GX One Checked Out atau Closed. Kalau ternyata tracker salah, klik **Kembalikan ke plan**.
+
+## Cara memastikan data benar-benar live
+
+Lakukan untuk WWR dan WCM di mode `live`:
+
+1. Baris status di bawah kotak pencarian: jamnya berganti sekitar tiap menit, dan **perubahan terakhir** bertambah saat ada WO baru, selesai, atau berubah.
+2. Buat satu WO, catat jamnya. Harus muncul BARU paling lambat 2 menit.
+3. Ubah jadi Pending, lalu Closed atau Cancelled. Plan harus mengikuti paling lambat 2 menit.
+4. Bandingkan jumlah WO open dengan GX One pada jam yang sama.
+5. Biarkan TV arrivals menyala satu jam, lalu cek jam pembaruannya.
+
+## Batas saat ini
+
+- WO tanpa koordinat, atau dengan status akun selain Active, Blocked, dan Termination, tidak otomatis masuk. Jumlah dan alasannya tampil di bawah kotak pencarian; dispatcher bisa memasukkannya manual.
+- Started dan Checked In dari API hanya untuk validasi, tidak mengubah status. Koordinat WO dari API belum dipakai.
+- Menu selain IDS (Overview, Tickets, Chat, CSAT, Growth & churn, Customer map) tetap memakai sumber lama, karena API ini hanya berisi WO.
+- Mode `compare` memang membandingkan dengan file WO, jadi hanya mode itu yang butuh CSV.
+- Kuota Apps Script untuk panggilan keluar dibatasi per hari. Satu pembacaan memakai minimal 6 panggilan.
+- WO open yang lebih tua dari `GX_WO_DAYS` tidak dibaca dari API. Sebagian data lama di GX One bernomor format lain.
+- Jam dari API dibaca sebagai WITA untuk semua cabang. Bandingkan jam WO Malang dengan GX One setelah live.

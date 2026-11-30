@@ -952,7 +952,10 @@ class Dispatch {
     // a dispatcher can restore one, until the WO is closed in the source data.
     const cxKeys = Object.keys(this.st.meta).filter(k => this.st.meta[k] && this.st.meta[k].cx).sort().join(',');
     const fKeys = Object.keys(this.st.meta).filter(k => this.st.meta[k] && this.st.meta[k].force).sort().join(',');
-    const sig = [bi, cfg.maxAge, cfg.blocked, cfg.prog, cfg.gridKm, JSON.stringify(cfg.jobTypes || null), cxKeys, fKeys].join('|');
+    // Live data: a WO finished today (Closed, or Checked Out in the technician app) stays in its team's route until the end
+    // of the day, because the ETA of the next stop starts from where and when this one ended.
+    const finP = m.woFin && this.st.plans[m.branches[bi]], finK = finP && finP.date === this.today() && Array.isArray(finP.teams) ? finP.teams.flat().filter(k => m.woFin.has(k)) : [];
+    const sig = [bi, cfg.maxAge, cfg.blocked, cfg.prog, cfg.gridKm, JSON.stringify(cfg.jobTypes || null), cxKeys, fKeys, finK.join(',')].join('|');
     if (this._jobs && this._jobs.m === m && this._jobs.sig === sig) return this._jobs.v;
     if (this._zm !== m || this._zbi !== bi || this._zg !== cfg.gridKm) { this._zm = m; this._zbi = bi; this._zg = cfg.gridKm; this._zone = null; }
     const now = Date.now(), maxMs = (+cfg.maxAge || 0) * 86400e3;
@@ -995,6 +998,15 @@ class Dispatch {
       if (ll) { const c = this.M.cellOf(j.lat, j.lng, cfg.gridKm * 1000); j.cell = { c: c[0], r: c[1], key: c[0] + ',' + c[1] }; }
       if ((this.st.meta[k] || {}).cx) cx.push(j); else list.push(j);
     });
+    if (finK.length) {
+      const ix = this.cidIndex(m), in_ = new Set(list.concat(cx).map(j => j.key));
+      finK.forEach(k => {
+        const w = m.woFin.get(k), i = ix.get(String(w.cid)); if (i == null || in_.has(k) || (this.st.meta[k] || {}).cx) return;
+        const tier = tierOf(w.prio), c = this.M.cellOf(m.lat[i], m.lng[i], cfg.gridKm * 1000);
+        list.push({ key: k, i, type: this.type, wo: w.wo, cid: String(m.cid[i]), uid: m.uid[i] || '', name: m.name[i] || '', area: m.area ? m.area[i] || '' : '', lat: m.lat[i], lng: m.lng[i], t: w.t || 0, raw: w.raw || '',
+          prog: false, cat: this.catOf(w.cat, w.prob), prob: w.prob || w.cat || '', prio: w.prio || '', noPrio: !tier, tier: tier || 'Normal', pend: false, forced: false, fin: w.fin, cell: { c: c[0], r: c[1], key: c[0] + ',' + c[1] } });
+      });
+    }
     const v = { list, by: new Map(list.map(j => [j.key, j])), skipped, cx, cxBy: new Map(cx.map(j => [j.key, j])) };
     this._jobs = { m, sig, v }; this._need = null;
     return v;
@@ -1093,7 +1105,49 @@ class Dispatch {
   fresh(i, P, B) { return { i, ids: [], t: i != null ? this.tstart(i) : this.st.cfg.start, last: this.tlast(i), pos: B, E: i != null ? this.evList(P, i) : this.lunchE(), k: { i: 0 } }; }
   fit(s, j) { const k = { i: s.k.i }, hop = this.travel(s.pos, j), sp = this.real(j, s.E, k, this.step(s.E, k, s.t, hop, this.dur(j), j)); return { arr: sp.arr, end: sp.end, hop, ki: k.i, last: s.last }; }
   // Check-out time typed by the dispatcher for today (minutes since midnight), or null.
-  coOf(j) { const mt = this.st.meta[j.key]; return mt && mt.stat === 'checkout' && mt.co != null && mt.coDay === this.today() ? +mt.co : null; }
+  coOf(j) {
+    const mt = this.st.meta[j.key];
+    if (mt && mt.stat === 'checkout' && mt.co != null && mt.coDay === this.today()) return +mt.co;
+    return j.fin && !(mt && mt.gx === j.fin) ? this.finMin(j) : null;   // finished in GX One, not written to the plan yet
+  }
+  // Minute of today at which GX One showed the WO finished: never in the future, never before its check-in.
+  finMin(j) {
+    const d = new Date(j.fin), now = Math.floor(this.nowMin()), ci = this.ciOf(j);
+    const t = ymd(d) === this.today() ? d.getHours() * 60 + d.getMinutes() : now;
+    return Math.max(ci != null ? Math.min(ci + 1, now) : 0, Math.min(now, t));
+  }
+  // The tracker sets check-in and check-out; GX One confirms them (2026-11-30). null: nothing to say (not live, WO not in
+  // the GX One list, or the technician still has a few minutes to press the button).
+  gxCheck(j) {
+    const m = this._ctx && this._ctx.m, g = m && m.woRep && m.woRep.get(String(j.wo).toUpperCase()); if (!g) return null;
+    const mt = this.st.meta[j.key] || {}, now = this.nowMin(), GRACE = 10, rep = g.rep || g.st, out = /^(checked out|closed)$/i;
+    const inn = /^checked in$/i.test(rep), done = out.test(rep) || g.st === 'Closed' || g.st === 'Checked Out';
+    if (mt.stat === 'checkout') {
+      if (done) return { ok: true, what: 'co', t: 'GX One: ' + (g.st === 'Closed' ? 'Closed' : 'Checked Out') + ', sesuai' };
+      const co = this.coOf(j); if (co != null && now - co < GRACE) return null;
+      return { ok: false, what: 'co', t: 'Check-out belum sesuai GX One (' + rep + ')' };
+    }
+    if (mt.stat === 'checkin') {
+      if (inn || done) return { ok: true, what: 'ci', t: 'GX One: ' + (done ? 'Checked Out' : 'Checked In') + ', sesuai' };
+      const ci = this.ciOf(j); if (ci != null && now - ci < GRACE) return null;
+      return { ok: false, what: 'ci', t: 'Check-in belum sesuai GX One (' + rep + ')' };
+    }
+    return inn && !j.pend ? { ok: false, what: 'no', t: 'GX One: Checked In, tracker belum mendeteksi' } : null;
+  }
+  // Finished in GX One (Closed, or Checked Out in the technician app): checked out in the plan for everyone. Done once per
+  // WO, so a dispatcher can still set it back by hand. A check-out the plan already has (tracker, dispatcher) is kept.
+  autoGx(P) {
+    if (this.readOnly || !P || P.date !== this.today()) return;
+    const done = [], day = this.today(), J = this._J;
+    P.teams.forEach((ids, i) => ids.forEach(k => {
+      const j = J.by.get(k); if (!j || !j.fin) return;
+      const mt = this.meta(k); if (mt.gx === j.fin) return;
+      if (!(mt.stat === 'checkout' && mt.co != null && mt.coDay === day)) { const co = this.finMin(j); mt.stat = 'checkout'; mt.co = co; mt.coDay = day; delete mt.coAuto; }
+      mt.gx = j.fin;
+      done.push(j.wo + ' (' + this.tn(i) + ', ' + (j.raw || 'Closed') + ' ' + hm(mt.co) + ')');
+    }));
+    if (done.length) this.reflow(P, 'Finished in GX One: ' + done.join('; ') + '.');
+  }
   // Check-in (arrival) time of today, kept after the check-out, or null.
   ciOf(j) { const mt = this.st.meta[j.key]; return mt && (mt.stat === 'checkin' || mt.stat === 'checkout') && mt.ci != null && mt.ciDay === this.today() ? +mt.ci : null; }
   // Replace the projection with what really happened: a checked-out job ends at its check-out time (earlier or later than
@@ -1191,7 +1245,7 @@ class Dispatch {
   vipLate(j) { return j.tier === 'VIP' && !this.urgent(j); }
   // Locked = the team has started it (dispatcher's technician status or the tracker). "In Progress" in the source data
   // is shown as information only: there it can mean assigned, not on site (2026-11-12).
-  locked(j) { const s = (this.st.meta[j.key] || {}).stat; return s === 'start' || s === 'checkin' || s === 'checkout'; }
+  locked(j) { const mt = this.st.meta[j.key] || {}, s = mt.stat; return (!!j.fin && mt.gx !== j.fin) || s === 'start' || s === 'checkin' || s === 'checkout'; }
   // Started jobs first, in the order they really happened: checked out (by check-out time), then the job the team is
   // working on (checked in / In Progress), then the one it is driving to. The other jobs keep their order after them.
   lockRank(j) { const co = this.coOf(j), s = (this.st.meta[j.key] || {}).stat; return co != null ? co : s === 'start' ? 3000 : 2000; }
@@ -1427,16 +1481,16 @@ class Dispatch {
     // lists it open again (it is marked BARU). A WO taken out because it was checked out in IDS stays out (the data
     // often still says Open after the visit); the dispatcher sees why in the "WO tertahan" panel and can add it back.
     const upAt = m.woUpdated || 0;
-    Object.keys(gone).forEach(k => { if (upAt > gone[k] && J.by.has(k) && !known.has(k) && (this.st.meta[k] || {}).stat !== 'checkout') delete gone[k]; });
+    Object.keys(gone).forEach(k => { if (upAt > gone[k] && J.by.has(k) && !known.has(k) && (this.st.meta[k] || {}).stat !== 'checkout' && !(m.woSrc === 'api' && P.doneK && P.doneK[k])) delete gone[k]; });   // live: every snapshot is newer, so finished work of the day before stays out until a dispatcher adds it
     const unknown = [...known].filter(k => !J.by.has(k) && !isCx(k));
     const fresh = J.list.filter(j => !known.has(j.key) && !gone[j.key]);
-    this.behind = (unknown.length > 0 || fresh.length > 0) && (P.dataAt || 0) > (this.dataAt || 0) + 60000 && !this.skewOK;
+    this.behind = (unknown.length > 0 || fresh.length > 0) && (P.dataAt || 0) > (this.dataAt || 0) + (m.woSrc === 'api' ? 0 : 60000) && !this.skewOK;   // live: snapshot times come from one clock, so no tolerance
     if (this.behind) return P;
     let drop = unknown.length > 0 || [...known].some(isCx);
     const now = Date.now();
     unknown.forEach(k => { gone[k] = now; });
     [...known].filter(isCx).forEach(k => { delete P.manual[k]; delete P.why[k]; });
-    Object.keys(gone).forEach(k => { if (now - gone[k] > 3 * 864e5) delete gone[k]; });
+    Object.keys(gone).forEach(k => { if (now - gone[k] > 3 * 864e5 && !(m.woSrc === 'api' && P.doneK && P.doneK[k] && J.by.has(k))) delete gone[k]; });
     P.teams = P.teams.map(t => t.filter(k => J.by.has(k)));
     P.next = P.next.filter(k => J.by.has(k));
     P.teams.forEach((t, i) => { if (!t.length) P.home[i] = null; });
@@ -1492,7 +1546,7 @@ class Dispatch {
     const d = new Date(a.late ? a.made : a.up), t = pad(d.getHours()) + ':' + pad(d.getMinutes());
     return e('span', { key: 'new', title: a.late ? 'WO dibuat setelah plan hari ini dibuat (' + t + '), jadi masuk lewat upload berikutnya dan ditempatkan IDS otomatis. Cek tim dan urutannya, lalu klik Sudah dicek.' : 'WO tambahan dari upload file WO ' + t + '. Cek tim dan urutannya, lalu klik Sudah dicek.',
       style: { padding: '1px 7px', borderRadius: 3, background: NEW_C, color: '#FFFFFF', font: "700 10.5px 'Inter',system-ui,sans-serif", letterSpacing: '0.04em', whiteSpace: 'nowrap' } },
-      a.late ? 'BARU · WO dibuat ' + t : 'BARU · upload ' + t);
+      a.late ? 'BARU · WO dibuat ' + t : 'BARU · ' + (this.isLive() ? 'GX One ' : 'upload ') + t);
   }
   // "WO baru" panel above the board: every unchecked WO from later uploads, newest upload first, where IDS put it.
   newBox(e, P, T) {
@@ -1524,7 +1578,7 @@ class Dispatch {
       e('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 } },
         e('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
           e('span', { style: { padding: '2px 8px', borderRadius: 3, background: NEW_C, color: '#FFFFFF', font: "700 12px 'Inter',system-ui,sans-serif" } }, 'WO BARU · ' + L.length),
-          e('span', { style: { font: SANS, color: C.text } }, 'Masuk dari upload file WO setelah plan dibuat dan sudah ditempatkan IDS otomatis. Cek tim dan urutannya, pindahkan kalau perlu, lalu klik Sudah dicek.')),
+          e('span', { style: { font: SANS, color: C.text } }, 'Masuk dari ' + (this.isLive() ? 'GX One' : 'upload file WO') + ' setelah plan dibuat dan sudah ditempatkan IDS otomatis. Cek tim dan urutannya, pindahkan kalau perlu, lalu klik Sudah dicek.')),
         e('span', { style: { display: 'flex', gap: 6 } },
           btn('tg', open ? 'Sembunyikan' : 'Tampilkan', () => { this.ui.newOpen = !open; this.onChange(); }),
           ro ? null : btn('all', '✓ Tandai semua sudah dicek (' + L.length + ')', () => this.seenNew(P, L), true))),
@@ -1580,22 +1634,54 @@ class Dispatch {
     Object.keys(this.st.meta).forEach(k => {
       const mt = this.st.meta[k];
       if (!this.otherBranchForce(k) && !J.by.has(k) && !(J.cxBy && J.cxBy.has(k)) && Object.values(this.st.plans).every(p => p === P || ![...p.teams.flat(), ...p.next].includes(k))) { delete this.st.meta[k]; return; }
-      if (!mt.cx) mt.conf = 'none'; mt.stat = 'none'; delete mt.co; delete mt.coDay; delete mt.ci; delete mt.ciDay; delete mt.ciAuto; delete mt.noAuto; delete mt.coAuto; delete mt.noAutoCo; delete mt.coUndo; delete mt.reopen;
+      if (!mt.cx) mt.conf = 'none'; mt.stat = 'none'; delete mt.co; delete mt.coDay; delete mt.ci; delete mt.ciDay; delete mt.ciAuto; delete mt.noAuto; delete mt.coAuto; delete mt.noAutoCo; delete mt.coUndo; delete mt.reopen; delete mt.gx;
     });
     if (n) this.note(n + ' job' + (n > 1 ? 's' : '') + ' from ' + P.date + ' carried over with aging +' + AGING + ' (internal reason).');
   }
   // A new plan of branch `name` for working day `day`. `done` are work orders already checked out on the previous plan:
   // they are left out (and kept out when the data still lists them as open) so finished work is not sent out again.
-  makePlan(name, day, J, B, done) {
+  makePlan(name, day, J, B, done, hold) {
     const ahead = day > this.today(), now = Date.now(), gone = {};
-    (done || []).forEach(k => { gone[k] = now; });
+    const doneK = {}; (done || []).forEach(k => { gone[k] = now; doneK[k] = 1; });
     const JJ = done && done.length ? { ...J, list: J.list.filter(j => !gone[j.key]) } : J;
     const P = this.st.plans[name] = { date: day, teams: [], home: [], next: [], why: {}, manual: {}, prov: this.st.cfg.roadOn && this.road.busy(), reb: !ahead && this.nowMin() >= this.st.cfg.rebAt ? day : null };
     this.autoPlan(P, JJ, B, false);
-    P.dataAt = this.dataAt || 0; P.gone = gone; P.goneV = 2; P.addedV = 1; P.born = now; P.touched = false; P.v = MOD_V;
+    P.dataAt = this.dataAt || 0; P.doneK = doneK; P.hold = hold || {}; P.gone = gone; P.goneV = 2; P.addedV = 1; P.born = now; P.touched = false; P.v = MOD_V;
     this.note(this.type + ' plan for ' + name + ' on ' + this.fmtDay(day) + ' created: ' + P.teams.reduce((a, t) => a + t.length, 0) + ' jobs scheduled, ' + P.next.length + ' deferred' + (P.prov ? ' (provisional until road times load).' : '.'));
     this.save();
     return P;
+  }
+  // Checked out on this plan (tracker or dispatcher) while GX One has not confirmed it: where each one stood. It keeps that
+  // place, at the top of its team, and is never sent to another team or to H+1. Earlier ones still open are carried along.
+  holdOf(P, done) {
+    const out = {}, J = this._J;
+    if (!this.isLive()) return out;
+    Object.keys(P.hold || {}).forEach(k => { if (J.by.has(k) && !(P.teams || []).some(t => t.includes(k))) out[k] = P.hold[k]; });
+    P.teams.forEach((ids, i) => ids.forEach((k, n) => {
+      const j = J.by.get(k), mt = this.st.meta[k] || {}; if (!j || j.fin || !done.includes(k)) return;
+      out[k] = { i, n, name: this.tn(i), co: mt.co != null ? mt.co : null, day: P.date };
+    }));
+    return out;
+  }
+  // The held ones of team i that GX One still has open, in the order the team worked.
+  holds(P, i) {
+    if (!P.hold || !this.isLive()) return [];
+    const J = this._J, nT = P.teams.length;
+    return Object.keys(P.hold).filter(k => Math.min(P.hold[k].i, nT - 1) === i && P.doneK && P.doneK[k] && J.by.has(k) && !P.next.includes(k) && !P.teams.some(t => t.includes(k)))
+      .sort((a, b) => P.hold[a].day < P.hold[b].day ? -1 : P.hold[a].day > P.hold[b].day ? 1 : P.hold[a].n - P.hold[b].n);
+  }
+  // Their cards: no ETA and no work time, so the route of the day is not changed by them.
+  holdCards(e, P, i, span) {
+    return this.holds(P, i).map(k => {
+      const j = this._J.by.get(k), h = P.hold[k], g = this.gxCheck(j), m = this._ctx.m, r = m.woRep && m.woRep.get(String(j.wo).toUpperCase());
+      const inner = e('div', { key: 'i', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '3px 8px', padding: '7px 9px', border: '1px dashed ' + C.warn, borderLeft: '4px solid ' + C.warn, borderRadius: 3, background: C.warnBg, font: SANS, color: C.text } },
+        e('span', { style: { font: "700 10.5px 'JetBrains Mono',ui-monospace,monospace", color: C.warn, letterSpacing: '0.06em' } }, 'TERTAHAN'),
+        e('span', { style: { font: "600 12px 'JetBrains Mono',ui-monospace,monospace", color: C.ink } }, j.wo),
+        e('span', null, (j.uid || j.name || '—') + ' · CID ' + j.cid),
+        e('span', { style: { flexBasis: '100%', color: C.muted } }, 'Check-out ' + (h.co != null ? hm(h.co) + ' ' : '') + this.fmtDay(h.day, true) + ', GX One masih ' + ((r && (r.rep || r.st)) || j.raw || 'open') + '. Tidak dihitung di ETA.'),
+        this.readOnly ? null : e('button', { type: 'button', onClick: () => this.forceIn({ w: { wo: j.wo }, cid: j.cid, uid: j.uid, name: j.name, area: j.area, can: true, reasons: ['Check-out belum sesuai GX One.'], held: true }), style: { padding: '2px 8px', border: '1px solid ' + C.warn, borderRadius: 3, background: C.white, color: C.warn, font: SANS, cursor: 'pointer' } }, 'Kembalikan ke plan'));
+      return span ? e('tr', { key: 'brkhold' + k, id: 'ids-hold-' + k }, e('td', { colSpan: span, style: { padding: '4px 6px' } }, inner)) : e('div', { key: 'brkhold' + k, id: 'ids-hold-' + k, style: { marginBottom: 6 } }, inner);
+    });
   }
   // "Prepare plan": closes the current plan of the branch (jobs not done carry over with aging; statuses, check-in/out
   // times and customer confirmations of that day are cleared) and makes the plan for working day `day`. That plan is
@@ -1613,8 +1699,10 @@ class Dispatch {
     }
     clearTimeout(this._parm); this.ui.prepArmed = false;
     const done = live ? live.teams.flat().filter(k => (this.st.meta[k] || {}).stat === 'checkout') : [];
+    const hold = live ? this.holdOf(live, done) : {};
+    Object.keys(hold).forEach(k => { if (!done.includes(k)) done.push(k); });
     if (live) this.rollover(live, this._J);
-    const P = this.makePlan(x.name, day, this._J, x.B, done);
+    const P = this.makePlan(x.name, day, this._J, x.B, done, hold);
     this.note('Plan prepared by hand for ' + this.fmtDay(day) + (live ? '; the plan of ' + this.fmtDay(live.date) + ' was closed' : '') + (done.length ? ' (' + done.length + ' checked-out WO left out)' : '') + '.');
     this.ui.prepDay = null; this.stale = null;
     this._ctx.P = P; this.ver++; this.save(); this.onChange();
@@ -1632,6 +1720,7 @@ class Dispatch {
     const P = this.st.plans[x.name];
     if (!P || !Array.isArray(P.home) || P.date >= today) return;
     const J = this._J, from = P.date, done = [], slip = [];
+    const hold = this.holdOf(P, P.teams.flat().filter(k => (this.st.meta[k] || {}).stat === 'checkout'));
     P.teams = P.teams.map(ids => ids.filter(k => {
       const st = (this.st.meta[k] || {}).stat;
       if (st === 'checkout') { done.push(k); return false; }
@@ -1643,10 +1732,10 @@ class Dispatch {
     Object.keys(this.st.meta).forEach(k => {
       const mt = this.st.meta[k];
       if (!this.otherBranchForce(k) && !J.by.has(k) && !(J.cxBy && J.cxBy.has(k)) && !inPlan.has(k) && Object.values(this.st.plans).every(p => p === P || ![...p.teams.flat(), ...p.next].includes(k))) { delete this.st.meta[k]; return; }
-      mt.stat = 'none'; delete mt.co; delete mt.coDay; delete mt.ci; delete mt.ciDay; delete mt.ciAuto; delete mt.noAuto; delete mt.coAuto; delete mt.noAutoCo; delete mt.coUndo; delete mt.reopen;
+      mt.stat = 'none'; delete mt.co; delete mt.coDay; delete mt.ci; delete mt.ciDay; delete mt.ciAuto; delete mt.noAuto; delete mt.coAuto; delete mt.noAutoCo; delete mt.coUndo; delete mt.reopen; delete mt.gx;
     });
     const gone = P.gone || (P.gone = {}), now = Date.now();
-    done.forEach(k => { gone[k] = now; });
+    P.doneK = {}; P.hold = hold; done.concat(Object.keys(hold)).forEach(k => { gone[k] = now; P.doneK[k] = 1; });
     P.date = today; P.ev = {}; P.prov = false; P.reb = this.nowMin() >= this.st.cfg.rebAt ? today : null; P.touched = true; P.v = MOD_V;
     this.stale = null; this.ui.newArmed = false;
     this.note('Plan of ' + this.fmtDay(from) + ' kept for ' + this.fmtDay(today) + ' as it was (same teams and order, no re-plan)' + (done.length ? '; ' + done.length + ' checked-out WO taken out' : '') + (slip.length ? '; ' + slip.length + ' WO started but not finished on ' + this.fmtDay(from, true) + ' got aging +' + AGING : '') + '. Customer confirmations and notes kept.');
@@ -1661,6 +1750,7 @@ class Dispatch {
   // 5. Routes are put in order (tidy); a job that no longer fits the working day goes to H+1 with aging.
   autoPlan(P, J, B, keepLocked) {
     const cfg = this.st.cfg, nT = Math.max(1, Math.round(cfg.teams));
+    if (this.isLive() && P.doneK && Object.keys(P.doneK).length) J = { ...J, list: J.list.filter(j => !P.doneK[j.key]) };   // held back: never planned again by itself
     const old = P.teams || [], oldHome = P.home || [], oldWhy = P.why || {}, oldTb = P.tb || [], oldRole = P.role || [];
     P.teams = Array.from({ length: nT }, () => []); P.home = Array(nT).fill(null); P.tb = Array(nT).fill(0); P.role = Array(nT).fill(null);
     P.why = {}; P.manual = {};
@@ -1937,6 +2027,7 @@ class Dispatch {
         if (ciT != null) f.push(['good', 'Checked in ' + hm(ciT) + (ciM.ciAuto ? ' · automatic, tracker ' + ciM.ciAuto.dev + ' ' + ciM.ciAuto.m + ' m away' : '')]);
         if (co != null) f.push(['good', 'Checked out ' + hm(co) + (ciT != null ? ' · ' + Math.round(co - ciT) + ' min on site' : '') + (ciM.coAuto ? ' · automatic, tracker ' + ciM.coAuto.dev + ' ' + ciM.coAuto.m + ' m away at ' + ciM.coAuto.kmh + ' km/h' : '') + (Math.abs(dv) < 1 ? ', as projected' : ', ' + Math.abs(dv) + ' min ' + (dv < 0 ? 'earlier' : 'later') + ' than projected')]);
         if (co != null && ciT == null) f.push(['warn', 'Check-in time missing: type the arrival time']);
+        const gx = P.date === this.today() ? this.gxCheck(j) : null; if (gx) f.push([gx.ok ? 'good' : 'warn', gx.t]);
         const un = ciM.coUndo;
         if (un && co == null && ciT != null) f.push(['warn', 'Back on site since ' + hm(un.back) + ' after leaving ' + hm(un.left) + ' (tracker ' + un.m + ' m away): check for a problem']);
         else if (un && co != null) f.push(['warn', 'Left at ' + hm(un.left) + ', came back ' + hm(un.back) + ', then finished']);
@@ -2472,7 +2563,7 @@ class Dispatch {
     }
     // The midday rebalance is offered, never run by itself: the dispatchers' schedule only changes when they choose.
     const rebDue = !this.readOnly && cfg.rebOn && P.date === this.today() && P.reb !== P.date && !P.prov && this.nowMin() >= cfg.rebAt;
-    if (this.active) { this.autoTag(P); this.autoMass(P); this.autoCheckout(P); this.autoCheckin(P); this.idleCheck(P); }
+    if (this.active) { this.autoGx(P); this.autoTag(P); this.autoMass(P); this.autoCheckout(P); this.autoCheckin(P); this.idleCheck(P); }
     const T = this.calc(P, B);
     this.etaPublish(P, T);
     this.ensureRoutes(P, B);
@@ -2706,7 +2797,8 @@ class Dispatch {
     const woBy = (m.woBy && m.woBy[this.type]) || new Map(), w = woBy.get(cid), i = ix.has(cid) ? ix.get(cid) : null;
     const out = { cid, w, i, uid: i != null ? m.uid[i] || '' : '', name: i != null ? m.name[i] || '' : '', reasons: [], can: false };
     const when = t => { const d = new Date(t); return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
-    if (!w) { out.reasons.push('Tidak ada WO ' + this.type + ' yang masih open untuk CID ini di data WO' + (m.woUpdated ? ' (file WO terakhir di-upload ' + when(m.woUpdated) + ')' : '') + '. WO yang dibuat setelah upload terakhir belum terbaca: upload ulang file WO. Bisa juga WO-nya sudah Cancelled atau tipenya bukan ' + this.type + '.'); return out; }
+    if (!w) { out.reasons.push('Tidak ada WO ' + this.type + ' yang masih open untuk CID ini di data WO' + (m.woUpdated ? (m.woSrc === 'api' ? ' (data GX One ' : ' (file WO terakhir di-upload ') + when(m.woUpdated) + ')' : '') + (m.woSrc === 'api' ? '. Data diperbarui setiap menit. Bisa jadi WO-nya sudah Closed atau Cancelled, atau tipenya bukan ' : '. WO yang dibuat setelah upload terakhir belum terbaca: upload ulang file WO. Bisa juga WO-nya sudah Cancelled atau tipenya bukan ') + this.type + '.'); return out; }
+    if (w.state === 2 && w.raw === 'Checked Out') { out.reasons.push('WO ' + w.wo + ' sudah Checked Out di aplikasi teknisi, jadi dianggap selesai.'); return out; }
     if (w.state === 2) { out.reasons.push('WO ' + w.wo + ' sudah Closed di data (status "' + (w.raw || 'Closed') + '").'); return out; }
     const key = String(w.wo);
     if (J.by.has(key)) {
@@ -2746,7 +2838,8 @@ class Dispatch {
     const when = t => { const d = new Date(t); return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
     const st = 'Status di data WO: "' + (j.raw || 'Open') + '".';
     if (mt.stat === 'checkout') return { kind: 'co', reasons: ['Sudah di-check-out di IDS' + (mt.co != null ? ' jam ' + hm(mt.co) : '') + (mt.coDay ? ' tanggal ' + mt.coDay : '') + ', jadi dikeluarkan dari plan supaya tidak dikirim ulang. ' + st + ' Kalau masih perlu kunjungan ulang (misalnya statusnya Pending karena di-reschedule), klik Masukkan ke IDS.'] };
-    if (g) return { kind: 'left', reasons: ['WO ini sempat tidak ada di file WO (' + when(g) + '), jadi dikeluarkan dari plan. ' + st + (up > g ? ' Akan masuk lagi otomatis saat halaman dimuat ulang.' : ' Akan masuk lagi otomatis saat file WO berikutnya di-upload, atau klik Masukkan ke IDS sekarang.')] };
+    if (g && P.doneK && P.doneK[j.key] && this.isLive()) return { kind: 'co', reasons: ['Sudah di-check-out di IDS pada hari kerja sebelumnya, tapi GX One belum Checked Out atau Closed. ' + st + (P.hold && P.hold[j.key] ? ' Posisinya tetap di urutan ' + P.hold[j.key].name + '.' : '') + ' Hilang sendiri setelah GX One Checked Out atau Closed.'] };
+    if (g) return { kind: 'left', reasons: ['WO ini sempat tidak ada di ' + (this.isLive() ? 'data GX One' : 'file WO') + ' (' + when(g) + '), jadi dikeluarkan dari plan. ' + st + (up > g ? ' Akan masuk lagi otomatis saat halaman dimuat ulang.' : (this.isLive() ? ' Akan masuk lagi otomatis di pembaruan data berikutnya, atau klik Masukkan ke IDS sekarang.' : ' Akan masuk lagi otomatis saat file WO berikutnya di-upload, atau klik Masukkan ke IDS sekarang.'))] };
     return { kind: 'wait', reasons: ['Ada di data tapi belum ditempatkan di plan. Muat ulang halaman; kalau tetap tidak masuk, klik Masukkan ke IDS.'] };
   }
   heldList(P) {
@@ -2755,15 +2848,20 @@ class Dispatch {
     return J.list.filter(j => !inPlan.has(j.key)).map(j => ({ j, ...this.heldWhy(P, j) }));
   }
   heldBox(e, P) {
-    const L = this.heldList(P); if (!L.length) return null;
+    const V = P && P.date === this.today() && !this.stale ? P.teams.flatMap((ids, i) => ids.map(k => { const j = this._J.by.get(k), g = j && this.gxCheck(j); return g && !g.ok ? { j, i, g } : null; })).filter(Boolean) : [];
+    const L = this.heldList(P); if (!L.length && !V.length) return null;
     const ro = this.readOnly, open = !!this.ui.heldOpen;
     const btn = (key, label, onClick, solid) => e('button', { key, type: 'button', onClick, style: { padding: '3px 9px', border: '1px solid ' + C.warn, borderRadius: 3, background: solid ? C.warn : C.white, color: solid ? '#FFFFFF' : C.warn, font: "600 11.5px 'Inter',system-ui,sans-serif", cursor: 'pointer', whiteSpace: 'nowrap' } }, label);
     const nCo = L.filter(x => x.kind === 'co').length;
     return e('div', { key: 'heldbox', style: { border: '1px solid ' + C.warn, borderRadius: 4, background: C.white, padding: '6px 12px' } },
       e('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 } },
-        e('span', { style: { font: "600 12.5px 'Inter',system-ui,sans-serif", color: C.warn } }, 'WO TERTAHAN · ' + L.length + ' WO open di data tapi tidak ada di plan' + (nCo ? ' (' + nCo + ' sudah di-check-out di IDS)' : '')),
+        e('span', { style: { font: "600 12.5px 'Inter',system-ui,sans-serif", color: C.warn } }, (L.length ? 'WO TERTAHAN · ' + L.length + ' WO open di data tapi tidak ada di plan' : '') + (L.length && V.length ? ' · ' : '') + (V.length ? 'VALIDASI GX ONE · ' + V.length + ' status tracker belum sesuai (posisi WO tidak berubah)' : '') + (nCo ? ' (' + nCo + ' sudah di-check-out di IDS)' : '')),
         btn('tg', open ? 'Sembunyikan' : 'Lihat alasannya', () => { this.ui.heldOpen = !open; this.onChange(); })),
-      open ? e('div', { style: { marginTop: 4 } }, ...L.sort((a, b) => this.cmp(a.j, b.j)).map(x => e('div', { key: x.j.key, style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 10px', padding: '6px 0', borderTop: '1px solid ' + C.soft } },
+      open ? e('div', { style: { marginTop: 4 } }, ...V.map(x => e('div', { key: 'v' + x.j.key, style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 10px', padding: '6px 0', borderTop: '1px solid ' + C.soft } },
+        e('span', { style: { font: "600 12.5px 'JetBrains Mono',ui-monospace,monospace", color: C.ink, minWidth: 150 } }, x.j.wo),
+        e('span', { style: { font: "600 12.5px 'Inter',system-ui,sans-serif", color: C.ink, minWidth: 120 } }, this.tn(x.i)),
+        e('span', { style: { font: SANS, color: C.text, flex: '1 1 320px' } }, x.g.t + '.'),
+        btn('sh', 'Lihat di rute', () => this.showOnBoard(x.j)))), ...L.sort((a, b) => this.cmp(a.j, b.j)).map(x => e('div', { key: x.j.key, style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 10px', padding: '6px 0', borderTop: '1px solid ' + C.soft } },
         e('span', { style: { font: "600 12.5px 'JetBrains Mono',ui-monospace,monospace", color: C.ink, minWidth: 150 } }, x.j.wo),
         e('span', { style: { font: "600 12.5px 'Inter',system-ui,sans-serif", color: C.ink, minWidth: 120 } }, (x.j.uid || x.j.name || '—') + ' · CID ' + x.j.cid),
         e('span', { style: { font: SANS, color: C.text, flex: '1 1 320px' } }, x.reasons.join(' ')),
@@ -2774,6 +2872,7 @@ class Dispatch {
     const x = this._ctx, P = this.st.plans[x.name], key = String(dg.w.wo);
     // Held back (checked out earlier, or dropped from an older file): clear that, so it is planned again as a new visit.
     if (P && P.gone) delete P.gone[key];
+    if (P && P.doneK) delete P.doneK[key];
     const hm0 = this.st.meta[key];
     if (dg.held && hm0 && hm0.stat === 'checkout') { hm0.stat = 'none'; delete hm0.co; delete hm0.coDay; delete hm0.ci; delete hm0.ciDay; delete hm0.ciAuto; delete hm0.coAuto; delete hm0.coUndo; }
     const f = { by: this.user || '', at: Date.now(), type: this.type, branch: x.name, cid: dg.cid, uid: dg.uid || '', name: dg.name || '', area: dg.area || '', reason: dg.reasons.join(' ') };
@@ -2800,8 +2899,9 @@ class Dispatch {
   diagBox(e) {
     const tq = String(this.ui.findQ || '').trim(), L = this.whyNot(tq), ro = this.readOnly;
     const head = 'Tidak ada WO ' + this.type + ' open untuk "' + tq + '" di jadwal ' + ((this._ctx && this._ctx.name) || 'cabang ini') + '.';
+    const gx = this.gxLookBox(e, tq, L);
     if (!L.length) return e('div', { key: 'nr', style: { padding: '8px 10px', border: '1px solid ' + C.line, borderTop: 'none', background: C.white, font: SANS, color: C.muted } },
-      head + ' CID, User ID, nomor WO, atau nama ini tidak ditemukan di data pelanggan yang tampil di peta maupun di data WO. Cari dengan CID atau nomor WO lengkap untuk pengecekan detail.');
+      head + ' CID, User ID, nomor WO, atau nama ini tidak ditemukan di data pelanggan yang tampil di peta maupun di data WO. Cari dengan CID atau nomor WO lengkap untuk pengecekan detail.', gx);
     return e('div', { key: 'dx', style: { border: '1px solid ' + C.line, borderTop: 'none', background: C.white, maxHeight: 380, overflowY: 'auto' } },
       e('div', { style: { padding: '6px 10px', font: SANS, color: C.muted, borderBottom: '1px solid ' + C.line } }, head + ' Penjelasannya:'),
       ...L.map(dg => e('div', { key: dg.cid, style: { display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8, padding: '8px 10px', borderBottom: '1px solid ' + C.line } },
@@ -2811,13 +2911,84 @@ class Dispatch {
           ...dg.reasons.map((r, n) => e('span', { key: n, style: { font: SANS, color: dg.loading ? C.muted : C.bad } }, '• ' + r))),
         !ro && dg.can && !dg.loading ? e('button', { type: 'button', onClick: () => this.forceIn(dg), title: 'Masukkan WO ini ke IDS walaupun tidak memenuhi syarat. Berlaku sampai WO closed di data.',
           style: { alignSelf: 'center', padding: '5px 12px', border: '1px solid ' + C.ink, borderRadius: 3, background: C.ink, color: C.white, font: SANS, cursor: 'pointer' } },
-          dg.offMap && !dg.ll ? 'Masukkan ke IDS (H+1, tanpa lokasi)' : 'Masukkan ke IDS') : null)));
+          dg.offMap && !dg.ll ? 'Masukkan ke IDS (H+1, tanpa lokasi)' : 'Masukkan ke IDS') : null)),
+      gx ? e('div', { key: 'gx', style: { padding: '8px 10px' } }, gx) : null);
+  }
+  /* Ask GX One directly (2026-11-30): when the search finds no open WO, one click reads the WO of that CID, or that WO
+     number, as they are now. It only explains: the plan is always made from the WO list, so a searched WO never joins
+     on one screen and drops out on another. */
+  gxQuery(tq, L) {
+    const no = tq.toUpperCase().replace(/\s/g, ''), d = tq.replace(/\D/g, '');
+    if (/^(WWR|WCM)-[A-Z0-9][A-Z0-9-]{3,30}$/.test(no)) return { no };
+    if (/^[\d\s]+$/.test(tq) && d.length >= 6 && d.length <= 15) return { cid: d };
+    return L.length === 1 && /^\d{4,15}$/.test(L[0].cid) ? { cid: L[0].cid } : null;
+  }
+  gxAsk(q) {
+    const D = this._gx || (this._gx = new Map()), k = q.no || q.cid;
+    if (D.has(k) && D.get(k).st === 'loading') return;
+    D.set(k, { st: 'loading' }); this.onChange();
+    this.lookup(q).then(r => D.set(k, { st: 'ok', r })).catch(err => D.set(k, { st: 'err', msg: (err && err.message) || 'failed' })).finally(() => this.onChange());
+  }
+  gxVerdict(w) {
+    const x = this._ctx, m = x.m, ty = w.wo.slice(0, 3), by = m.woBy && m.woBy[ty], cur = by && by.get(w.cid);
+    if (w.status === 'Closed' || w.status === 'Cancelled') {
+      const J = ty === this.type && this._J, still = J && J.by.has(w.wo);
+      return [C.muted, 'Sudah ' + w.status + ' di GX One' + (still ? ', tapi masih open di data IDS. ' + (this.isLive() ? 'Akan keluar di pembaruan berikutnya.' : 'Upload file WO terbaru.') : ', jadi tidak masuk IDS.')];
+    }
+    if (w.status === 'Checked Out') return [C.muted, 'Sudah Checked Out di aplikasi teknisi (belum Closed). Dianggap selesai di IDS.'];
+    if (ty !== this.type) return [C.warn, 'Masih ' + w.status + '. Ini WO ' + ty + ', buka IDS ' + ty + '.'];
+    if (cur && String(cur.wo).toUpperCase() === w.wo && cur.state < 2) return [C.good, 'Masih ' + w.status + ' dan sudah ada di data IDS.'];
+    return [C.bad, 'Masih ' + w.status + ' di GX One, tapi belum ada di data IDS. ' + (this.isLive() ? 'Biasanya masuk dalam 1 sampai 2 menit. Kalau tetap tidak ada, WO ini tidak ikut di daftar API: laporkan nomornya ke tim API.' : 'Upload file WO terbaru supaya masuk.')];
+  }
+  gxLookBox(e, tq, L) {
+    const m = this._ctx && this._ctx.m, on = m && m.woLive && (m.woLive.mode === 'live' || m.woLive.mode === 'compare');
+    const q = on && this.lookup ? this.gxQuery(tq, L) : null; if (!q) return null;
+    const k = q.no || q.cid, s = this._gx && this._gx.get(k), busy = s && s.st === 'loading';
+    const when = t => { if (!t) return '—'; const d = new Date(t); return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+    const line = (key, color, t) => e('div', { key, style: { font: SANS, color } }, t);
+    const rows = s && s.st === 'ok' ? s.r.rows.slice().sort((a, b) => b.t - a.t).slice(0, 8) : [];
+    return e('div', { key: 'gxl', style: { display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 } },
+      e('button', { key: 'b', type: 'button', disabled: busy, onClick: () => this.gxAsk(q), style: { alignSelf: 'flex-start', padding: '5px 12px', border: '1px solid ' + C.ink, borderRadius: 3, background: C.white, color: C.ink, font: SANS, cursor: busy ? 'default' : 'pointer' } },
+        busy ? 'Mengecek GX One…' : (s ? 'Cek lagi di GX One: ' : 'Cek langsung di GX One: ') + (q.no || 'CID ' + q.cid)),
+      s && s.st === 'err' ? line('er', C.bad, 'GX One belum bisa dicek. ' + s.msg) : null,
+      s && s.st === 'ok' && !rows.length && !s.r.unread ? line('no', C.muted, 'Tidak ada WO WWR atau WCM untuk ' + k + ' di GX One (dicek ' + when(s.r.at) + ').') : null,
+      ...rows.map(w => { const v = this.gxVerdict(w); return e('div', { key: w.wo, style: { font: SANS } },
+        e('div', { style: { color: C.ink, fontWeight: 600 } }, [w.wo, 'CID ' + w.cid, w.status, 'dibuat ' + when(w.t), w.prio, w.cat].filter(Boolean).join(' · ')), e('div', { style: { color: v[0] } }, v[1])); }),
+      s && s.st === 'ok' && s.r.unread ? line('un', C.warn, s.r.unread + ' WO punya status atau isian yang belum dikenali, jadi tidak ditampilkan. Beri tahu admin dashboard.') : null,
+      s && s.st === 'ok' && (s.r.more || s.r.rows.length > 8) ? line('mo', C.muted, 'Hanya sebagian WO pelanggan ini yang ditampilkan.') : null,
+      rows.length ? line('at', C.muted, 'Dicek ' + when(s.r.at) + '.') : null);
+  }
+  isLive() { const x = this._ctx; return !!(x && x.m && x.m.woSrc === 'api'); }
+  // Live source line: time of the GX One snapshot, a warning when it stopped, and for admins the compare-mode result.
+  woLiveLine(e) {
+    const m = this._ctx && this._ctx.m, L = m && m.woLive; if (!L || L.mode === 'off' || !L.mode) return null;
+    const small = "500 11px 'Inter',system-ui,sans-serif", line = (key, color, t, title) => e('div', { key, title, style: { padding: '4px 2px 0', font: small, color } }, t);
+    const clock = t => { const d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
+    const lastT = () => { const c = L.last && L.last[this.type]; return c ? ' · perubahan terakhir ' + clock(c.at) + ': ' + [c.add ? c.add + ' baru' : '', c.done ? c.done + ' selesai' : '', c.upd ? c.upd + ' berubah' : ''].filter(Boolean).join(', ') : ' · belum ada perubahan sejak layar dibuka'; };
+    if (L.mode === 'live') {
+      const min = Math.floor((Date.now() - L.at) / 60000), nm = m.woNoMap ? m.woNoMap[this.type] : { loc: m.woNoCust ? m.woNoCust[this.type] : 0, st: {} }, nst = Object.keys(nm.st), nc = nm.loc + nst.reduce((a, k) => a + nm.st[k], 0), down = !!L.problem || min >= 5;
+      return e('div', { key: 'wl' },
+        line('a', down ? C.bad : C.good, down ? '● DATA LIVE TERPUTUS. IDS memakai data GX One terakhir, jam ' + clock(L.at) + ' (' + min + ' menit lalu). ' + (L.problem || 'Belum ada data baru.') : '● LIVE dari GX One · diperbarui ' + clock(L.at) + (L.counts ? ' · ' + L.counts[this.type] + ' WO ' + this.type + ' open' : '') + lastT()),
+        nc ? line('b', C.warn, nc + ' WO ' + this.type + ' open tidak otomatis masuk (semua cabang): ' + [nm.loc ? nm.loc + ' tanpa koordinat di GX One' : ''].concat(nst.map(k => nm.st[k] + ' status akun ' + k)).filter(Boolean).join(', ') + '. Cari CID atau nomor WO-nya, lalu klik Masukkan ke IDS.') : null);
+    }
+    if (this.limited) return null;
+    if (!L.diff) return line('a', C.warn, 'Mode uji data live: GX One belum bisa dibaca. ' + (L.problem || ''));
+    const d = L.diff[this.type], few = l => l.slice(0, 8).join(', ') + (l.length > 8 ? ', …' : '');
+    return e('div', { key: 'wl' },
+      line('a', C.muted, 'Mode uji data live (IDS masih memakai file WO) · ' + this.type + ' open, dibuat 30 hari terakhir: GX One ' + d.api + ', file ' + d.csv + ', sama ' + d.both + ' · jam GX One ' + clock(L.at) + lastT() + (L.problem ? ' · ' + L.problem : '')),
+      d.onlyApi.length ? line('b', C.muted, 'Hanya di GX One (' + d.onlyApi.length + '): ' + few(d.onlyApi)) : null,
+      d.onlyCsv.length ? line('c', C.muted, 'Hanya di file (' + d.onlyCsv.length + '): ' + few(d.onlyCsv)) : null,
+      d.time.length ? line('d', C.warn, 'WO Created berbeda lebih dari 2 menit (' + d.time.length + '), cek zona waktu API: ' + few(d.time)) : null,
+      d.prio.length ? line('f', C.warn, 'Priority berbeda (' + d.prio.length + '): ' + few(d.prio)) : null,
+      d.cat.length ? line('g', C.warn, 'Analysis category berbeda (' + d.cat.length + '): ' + few(d.cat)) : null);
   }
   woFresh(e) {
-    const x = this._ctx, t = x && x.m && x.m.woUpdated; if (!t) return null;
+    const live = this.woLiveLine(e); if (this.isLive()) return live;
+    const x = this._ctx, t = x && x.m && x.m.woUpdated; if (!t) return live;
     const d = new Date(t), age = (Date.now() - t) / 3600e3, old = age >= 2;
     const txt = 'File WO terakhir di-upload ' + d.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' }) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ' (' + (age < 1 ? Math.max(1, Math.round(age * 60)) + ' menit' : Math.floor(age) + ' jam') + ' lalu)' + (old ? '. WO yang dibuat setelah itu belum masuk: upload ulang file WO.' : '.');
-    return e('div', { key: 'wf', style: { padding: '4px 2px 0', font: "500 11px 'Inter',system-ui,sans-serif", color: old ? C.warn : C.muted } }, txt);
+    const file = e('div', { key: 'wf', style: { padding: '4px 2px 0', font: "500 11px 'Inter',system-ui,sans-serif", color: old ? C.warn : C.muted } }, txt);
+    return live ? e('div', { key: 'wfl' }, file, live) : file;
   }
   // Drag handle (2026-11-19): a WO card or row is moved only by dragging this grip, so its text can be selected and
   // copied like normal text. The whole card or row is shown as the drag image. Move to stays available.
@@ -3097,6 +3268,7 @@ class Dispatch {
         t.ids.length ? e('span', { key: 'tt', style: { font: MONO, color: t.finish > this.tend(n) ? C.warn : C.muted } }, nf1(t.work / 60) + ' h work · ' + t.trav + ' min drive · ' + nf1(t.dist) + ' km · done ' + hm(t.finish)) : null,
         e('div', { key: 'br', style: { flexBasis: '100%', display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' } }, this.baseRow(e, P, n, home), this.evRow(e, P, n))], t.rows.length);
       if (!t.rows.length) rows.push(e('tr', { key: 'e' + n }, e('td', { colSpan: heads.length, style: { padding: '8px', font: SANS, color: C.muted } }, ro ? 'No jobs' : 'No jobs. Drag a job onto the team header, or use Move to.')));
+      rows.push(...this.holdCards(e, P, n, heads.length));
       rows.push(...this.withBreaks(P, n, t.rows, (r, i) => this.rowEl(e, P, r.j, r, n, i, pill), (x, k) => this.breakCard(e, x, n + '-' + k, true, heads.length)));
     });
     const open = this.ui.listNext !== false;
@@ -3172,7 +3344,7 @@ class Dispatch {
           this.readOnly ? null : e('button', { key: 'tidy', type: 'button', onClick: () => { if (P.nearSave) delete P.nearSave[n]; P.teams[n] = this.nearPass(P, n, this.tidy(P.teams[n], this.tbase(P, n))); this.changed(this.tn(n) + ' route tidied.'); }, style: { marginLeft: 'auto', padding: 0, border: 'none', background: 'none', color: C.ink, textDecoration: 'underline', textUnderlineOffset: 2, font: SANS, cursor: 'pointer' } }, 'Tidy route')),
       ] : [e('span', { key: 'idle', style: { font: SANS, color: C.muted } }, 'Standby')]),
       pill(t.ids.length ? t.ids.length + ' jobs' : 'Idle', t.ids.length ? 'good' : null),
-      this.withBreaks(P, n, t.rows, (r, i) => this.cardEl(e, P, r.j, r, n, i, pill), (x, k) => this.breakCard(e, x, n + '-' + k, false)), P));
+      this.holdCards(e, P, n).concat(this.withBreaks(P, n, t.rows, (r, i) => this.cardEl(e, P, r.j, r, n, i, pill), (x, k) => this.breakCard(e, x, n + '-' + k, false))), P));
     });
     // H+1 sits first and stays in view while the board scrolls, so a deferred job can be dragged into any team.
     const q = String(this.ui.nextQ || '').trim().toLowerCase();

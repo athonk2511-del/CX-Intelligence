@@ -1,0 +1,474 @@
+/* CX Intelligence — live work orders from GX One for the IDS.
+ *
+ * Add this file to the proxy project (Apps Script editor → + → Script, name it "wo"). See WO_LIVE_SETUP.md.
+ * Reads three GX One endpoints: /work-orders (the list the plan is made from), /work-orders/cid/<CID> and
+ * /work-orders/<WO number> (a dispatcher's search).
+ * The GX One token stays in Script properties: it is never in the browser, in this repository or in a URL.
+ *
+ * Script properties used:
+ *   GX_WO_TOKEN   GX One internal token, sent as the Authorization header. Set it by hand.
+ *   GX_WO_MODE    off | compare | live. Empty = off until GX_WO_TOKEN is set, then live.
+ *                 compare: the IDS keeps planning from the CSV files and shows how the live data differs.
+ *                 live:    the IDS plans from GX One.
+ *   GX_WO_QUERY   Optional query string added to the list calls, for example "companyOfficeIds=1".
+ *   GX_WO_DAYS    Optional: open work orders created in the last so many days are read. Default 60 (more than the IDS max age).
+ *   GX_WO_MAP     Optional JSON that overrides the field mapping, for example
+ *                 {"wo":"number","cid":"customer.cid","status":"status.name","statusValues":{"3":"In Progress"}}
+ */
+const GX_WO_URL = 'https://api.globalxtreme-gateway.net/api/partner/v3/work-orders';
+const GX_WO_TTL = 55;              // seconds one snapshot is shared by every screen
+const GX_WO_LIMIT = 200;           // rows per page
+const GX_WO_TYPES = ['WWR', 'WCM'];
+// GX One status ids (checked 2026-11-30). The list holds every work order since the start, so only these are asked for.
+const GX_WO_OPEN = { 1: 'Open', 2: 'In Progress', 3: 'Pending' };
+const GX_WO_CONFIRM = 25;          // work orders that left the list, confirmed one by one per read
+const GX_WO_MAX_PAGES = 40;
+const GX_WO_BUDGET = 150000;       // ms for one full read
+const GX_WO_MENUS = ['map', 'dispatch', 'dispatchWcm'];
+
+// Where each value may be found. The first path that holds a value wins; GX_WO_MAP puts its own path in front.
+// Paths without a dot also match the snake_case / camelCase spelling of the same name.
+const GX_WO_PATHS = {
+  wo: ['wo_number', 'workOrderNumber', 'number', 'workOrder.number'],
+  cid: ['cid', 'customer.cid', 'serviceLocation.cid', 'serviceLocation.circuitId', 'customerCid'],
+  status: ['wo_status', 'workOrderStatus', 'status', 'statusName'],
+  created: ['wo_created_at', 'createdAt', 'woCreated'],
+  prio: ['priority', 'priorityName', 'customer.priority', 'serviceLocation.priority'],
+  cat: ['analysis_category', 'analysis', 'analysisCategoryName', 'category'],
+  sol: ['solution_category', 'solution', 'solutionCategoryName'],
+  dow: ['date_of_work', 'workDate', 'date'],
+  report: ['report.status', 'latest_report_status'],
+  updated: ['updatedAt', 'updated_at'],
+  lat: ['latitude', 'lat'],
+  lng: ['longitude', 'lng'],
+  uid: ['service_location_id', 'serviceLocation.locationId'],
+  name: ['holder_name', 'serviceLocation.holderName'],
+  area: ['area'],
+  product: ['serviceLocation.productVariant.product', 'product'],
+  variant: ['serviceLocation.productVariant.alias', 'serviceLocation.packageName', 'product_variant'],
+  acct: ['service_location_status', 'serviceLocation.status'],
+  branch: ['branch', 'branchOffice', 'branchName', 'companyOffice'],
+};
+
+function gxWoProp_(k) { return PropertiesService.getScriptProperties().getProperty(k) || ''; }
+function gxWoMode_() {
+  if (!gxWoProp_('GX_WO_TOKEN')) return 'off';
+  const m = gxWoProp_('GX_WO_MODE').trim().toLowerCase();
+  return m === 'compare' || m === 'off' ? m : 'live';
+}
+function gxWoMap_() {
+  const s = gxWoProp_('GX_WO_MAP');
+  if (!s) return {};
+  try { return JSON.parse(s) || {}; } catch (e) { throw new Error('GX_WO_MAP is not valid JSON'); }
+}
+
+/* ---------- mapping (plain functions, no Apps Script services) ---------- */
+function gxWoSnake_(s) { return s.replace(/([A-Z])/g, '_$1').toLowerCase(); }
+function gxWoCamel_(s) { return s.replace(/_([a-z])/g, function (x, c) { return c.toUpperCase(); }); }
+function gxWoAt_(o, path) {
+  const ks = String(path).split('.');
+  for (let i = 0; i < ks.length; i++) {
+    if (o == null || typeof o !== 'object') return undefined;
+    const k = ks[i];
+    o = k in o ? o[k] : gxWoCamel_(k) in o ? o[gxWoCamel_(k)] : o[gxWoSnake_(k)];
+  }
+  return o;
+}
+// A value as text. Objects such as { id: 1, name: "Open" } give their name.
+function gxWoText_(v) {
+  if (v == null) return '';
+  if (Array.isArray(v)) return v.map(gxWoText_).filter(String).join(', ');
+  if (typeof v === 'object') {
+    const c = [v.name, v.label, v.title, v.value, v.code];
+    for (let i = 0; i < c.length; i++) if (c[i] != null && typeof c[i] !== 'object' && String(c[i]).trim() !== '') return String(c[i]).trim();
+    return '';
+  }
+  const s = String(v).trim();
+  return s === '-' ? '' : s;
+}
+function gxWoPick_(o, key, map) {
+  const paths = (map[key] ? [map[key]] : []).concat(GX_WO_PATHS[key]);
+  for (let i = 0; i < paths.length; i++) { const s = gxWoText_(gxWoAt_(o, paths[i])); if (s) return s; }
+  return '';
+}
+// One of the five GX One statuses, or '' when the text is not one this dashboard knows.
+function gxWoStatus_(raw, map) {
+  const vals = map.statusValues || {}, s = String(vals[raw] != null ? vals[raw] : raw).toLowerCase().replace(/[_-]+/g, ' ').trim();
+  if (/^cancel/.test(s)) return 'Cancelled';
+  if (/^closed?$/.test(s)) return 'Closed';
+  if (/^pending$/.test(s)) return 'Pending';
+  if (/^(in progress|inprogress|on progress|started|checked in|checked out)$/.test(s)) return 'In Progress';
+  if (/^open$/.test(s)) return 'Open';
+  return '';
+}
+// Milliseconds timestamps, seconds timestamps and text dates, as text the dashboard can read.
+function gxWoTime_(s) {
+  if (/^\d{10}$/.test(s)) return new Date(+s * 1000).toISOString();
+  if (/^\d{13}$/.test(s)) return new Date(+s).toISOString();
+  // GX One writes every branch's clock times in WITA (checked 2026-11-30: a new Malang work order would lie in the future
+  // if it were WIB), so the zone is added here and screens in WIB read the right moment.
+  const m = s.match(/^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}:\d{2}:\d{2})$/);
+  if (m) return m[3] + '-' + m[2] + '-' + m[1] + 'T' + m[4] + '+08:00';
+  return s;
+}
+// A GX One time as milliseconds (clock times are WITA), NaN when it is not a date.
+function gxWoMs_(s) {
+  const t = gxWoTime_(s), m = t.match(/^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d:\d\d)$/);
+  return Date.parse(m ? m[1] + 'T' + m[2] + '+08:00' : t);
+}
+// Coordinates inside Indonesia as [lat, lng], swapped ones put right; null when not usable (same rule as the customer map).
+function gxWoXY_(a, o) {
+  a = parseFloat(a); o = parseFloat(o);
+  if (Math.abs(a) > 20 && Math.abs(o) <= 20) { const t = a; a = o; o = t; }
+  return a > -12 && a < 7 && o > 94 && o < 142 ? [a, o] : null;
+}
+// The rows of one response body, wherever the API puts them.
+function gxWoRows_(b) {
+  const isRows = function (x) { return Array.isArray(x); };
+  if (isRows(b)) return b;
+  const c = [b && b.result, b && b.data];
+  for (let i = 0; i < c.length; i++) {
+    const x = c[i];
+    if (isRows(x)) return x;
+    if (x && typeof x === 'object') {
+      const ks = ['data', 'items', 'rows', 'list', 'results', 'workOrders', 'work_orders', 'records'];
+      for (let k = 0; k < ks.length; k++) if (isRows(x[ks[k]])) return x[ks[k]];
+    }
+  }
+  return null;
+}
+// { pages, total, next } as far as the response tells.
+function gxWoPaging_(b) {
+  const spots = [];
+  [b, b && b.result, b && b.data].forEach(function (x) {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) return;
+    [x.pagination, x.meta, x.paging, x.page_info, x.pageInfo, x.meta && x.meta.pagination, x].forEach(function (y) { if (y && typeof y === 'object' && !Array.isArray(y)) spots.push(y); });
+  });
+  const num = function (names) {
+    for (let i = 0; i < spots.length; i++) for (let k = 0; k < names.length; k++) { const v = spots[i][names[k]]; if (v !== null && v !== '' && typeof v !== 'object' && v !== undefined && isFinite(+v)) return +v; }
+    return null;
+  };
+  let next;
+  for (let i = 0; i < spots.length && next === undefined; i++) ['next_page', 'nextPage'].forEach(function (k) { if (next === undefined && k in spots[i]) next = spots[i][k]; });
+  const out = { pages: num(['totalPage', 'totalPages', 'total_page', 'total_pages', 'lastPage', 'last_page', 'pageCount']), total: num(['total', 'totalData', 'total_data', 'totalRows', 'total_rows', 'totalCount', 'total_count', 'totalItems']), next: next };
+  return out;
+}
+// Reads every page. get(page) answers the parsed body of one page. The result says whether it is the whole list.
+function gxWoEnough_(n, total) { return total == null || n >= total - Math.max(2, Math.floor(total * 0.002)); }
+// since: GX One lists newest first, so reading may stop at the first page that ends before since. Only while the rows
+// really come in that order; otherwise every page is read.
+function gxWoReadAll_(get, map, budget, since) {
+  const t0 = Date.now(), seen = {}, raw = [], issues = [];
+  let prev = Infinity, ordered = true;
+  let page = 1, pages = null, total = null, complete = false, read = 0;
+  const numOf = function (o, i) { return gxWoPick_(o, 'wo', map) || '#' + page + '.' + i; };
+  for (;;) {
+    const body = get(page), rows = gxWoRows_(body) || (gxWoPaging_(body).total === 0 ? [] : null);
+    if (!rows) { issues.push('The answer has no list of work orders.'); break; }
+    read++;
+    const pg = gxWoPaging_(body);
+    if (pg.pages != null) pages = pg.pages;
+    if (pg.total != null) total = pg.total;
+    let added = 0;
+    rows.forEach(function (o, i) { const k = numOf(o, i); if (seen[k]) return; seen[k] = true; raw.push(o); added++; });
+    if (!rows.length) { complete = total == null || raw.length >= total; break; }
+    if (since) {
+      rows.forEach(function (o) { const t = gxWoMs_(gxWoPick_(o, 'created', map)); if (!(t <= prev + 60000)) ordered = false; if (t < prev) prev = t; });   // a row that moved to the next page during the read may repeat
+      if (ordered && prev < since) { complete = true; break; }
+    }
+    if (pages != null ? page >= pages : total != null ? raw.length >= total : pg.next !== undefined ? pg.next === null || pg.next === false || pg.next === '' : false) { complete = gxWoEnough_(raw.length, total); break; }   // work orders created during the read raise the total a little
+    // No new row: the API ignores the page parameter. Without a total nobody can tell whether this is everything.
+    if (!added) { if (total != null) complete = raw.length >= total; if (!complete) issues.push('Page ' + page + ' repeats page 1, so the list may be cut off.'); break; }
+    if (read >= GX_WO_MAX_PAGES || Date.now() - t0 > budget) { issues.push('Stopped after ' + read + ' pages' + (pages ? ' of ' + pages : '') + '.'); break; }
+    page++;
+  }
+  if (!complete && !issues.length) issues.push('Only ' + raw.length + ' of ' + total + ' work orders were received.');
+  return { raw: raw, complete: complete, pages: read, total: total, issues: issues };
+}
+// The open work orders: one list per type and status, so a filter GX One would ignore is seen at once. get(type, status
+// id, page) answers a parsed body. Every list is complete, or the whole read is refused.
+function gxWoReadOpen_(get, map, budget, since) {
+  const t0 = Date.now(), by = {}, out = { raw: [], complete: true, pages: 0, total: 0, issues: [], lists: [] };
+  GX_WO_TYPES.forEach(function (ty) { Object.keys(GX_WO_OPEN).forEach(function (sid) {
+    const r = gxWoReadAll_(function (p) { return get(ty, sid, p); }, map, Math.max(1, budget - (Date.now() - t0)), since);
+    // Older rows (some with numbers of an older system) are not for the IDS.
+    if (since) r.raw = r.raw.filter(function (o) { return !(gxWoMs_(gxWoPick_(o, 'created', map)) < since); });
+    const st = GX_WO_OPEN[sid], wrong = r.raw.filter(function (o) { return (gxWoText_(gxWoAt_(o, 'type.code')) || gxWoPick_(o, 'wo', map).slice(0, 3)).toUpperCase() !== ty || gxWoStatus_(gxWoPick_(o, 'status', map), map) !== st; }).length;
+    out.pages += r.pages; out.total += r.total || 0; out.lists.push(ty + ' ' + st + ' ' + r.raw.length);
+    if (wrong) out.issues.push('GX One answered ' + wrong + ' other work orders when asked for ' + ty + ' ' + st + '.');
+    if (!r.complete) { out.complete = false; out.issues = out.issues.concat(r.issues.map(function (x) { return ty + ' ' + st + ': ' + x; })); }
+    // Read twice when its status changed during the read: the later list wins.
+    r.raw.forEach(function (o, i) { by[gxWoPick_(o, 'wo', map) || '#' + ty + sid + i] = o; });
+  }); });
+  out.raw = Object.keys(by).map(function (k) { return by[k]; });
+  return out;
+}
+// Work orders that were open in the last snapshot and are not in this one leave the plan only when GX One itself says
+// so. one(number) answers the row now, null when GX One does not know the number; an error keeps the last known row.
+// Finished ones stay in the snapshot until the end of the day (WITA), with the time they finished, so the IDS can keep
+// them in their team's route as checked out.
+function gxWoConfirm_(old, rows, one, since, at) {
+  const now = {}, was = {}, out = rows.slice(), n = { kept: 0, left: 0 }, t = at || Date.now(), day = Math.floor((t + 28800000) / 86400000) * 86400000 - 28800000;
+  (old || []).forEach(function (r) { was[r[0]] = r; });
+  const done = function (r) {
+    if (!gxWoDone_(r[2])) return;
+    const w = was[r[0]];
+    if (w && gxWoDone_(w[2]) && w[9]) r[9] = w[9];        // the time it was first seen finished
+    else r[9] = Math.min(t, r[9] || t);
+  };
+  rows.forEach(function (r) { now[r[0]] = true; done(r); });
+  let asked = 0;
+  (old || []).forEach(function (r) {
+    if (now[r[0]] || (since && gxWoMs_(r[3]) < since)) return;
+    if (r[2] === 'Closed' || r[2] === 'Cancelled') { if (r[9] >= day) out.push(r); return; }
+    let x = r;
+    if (asked < GX_WO_CONFIRM) { asked++; try { x = one(r[0]); } catch (e) { x = r; } }
+    if (x) { done(x); if (x[2] !== 'Closed' && x[2] !== 'Cancelled') n.kept++; else n.left++; out.push(x); } else n.left++;
+  });
+  out.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
+  n.rows = out;
+  return n;
+}
+// Finished for the IDS: closed, cancelled, or checked out in the technician app while still In Progress (2026-11-30).
+function gxWoDone_(st) { return st === 'Closed' || st === 'Cancelled' || st === 'Checked Out'; }
+// Work orders the IDS uses: [wo, cid, status, created, priority, category, solution, date of work, branch, finished at
+// (ms, 0 when not finished), latest report status, latitude, longitude,
+// user id, customer name, area, product, variant, account status]. The customer columns are what the IDS showed from the
+// customer file before; phone, address, notes and technician never leave the proxy.
+function gxWoNormalize_(raw, map) {
+  const rows = [], bad = { status: {}, cid: 0, created: 0, wo: 0, prio: {}, noPrio: 0, noCat: 0, xy: 0, acct: {} }, n = { WWR: 0, WCM: 0 };
+  raw.forEach(function (o) {
+    const wo = gxWoPick_(o, 'wo', map).toUpperCase(), ty = wo.slice(0, 3);
+    if (!/^[A-Z]{3}-/.test(wo)) { bad.wo++; return; }
+    if (ty !== 'WWR' && ty !== 'WCM') return;
+    const rs = gxWoPick_(o, 'status', map);
+    let st = gxWoStatus_(rs, map);
+    if (!st) { const k = rs || '(empty)'; bad.status[k] = (bad.status[k] || 0) + 1; return; }
+    if (st === 'In Progress' && /^checked[ _-]?out$/i.test(gxWoPick_(o, 'report', map))) st = 'Checked Out';
+    const open = !gxWoDone_(st), cid = gxWoPick_(o, 'cid', map).replace(/\D/g, ''), cr = gxWoTime_(gxWoPick_(o, 'created', map));
+    if (!cid) { if (open) bad.cid++; return; }
+    if (open && !/^(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{4})/.test(cr)) bad.created++;
+    const pr = gxWoPick_(o, 'prio', map), ca = gxWoPick_(o, 'cat', map), so = gxWoPick_(o, 'sol', map);
+    const xy = gxWoXY_(gxWoPick_(o, 'lat', map), gxWoPick_(o, 'lng', map)), acct = gxWoPick_(o, 'acct', map);
+    if (open) {
+      n[ty]++;
+      if (!xy) bad.xy++;
+      if (!/^active$|^blocked|terminat/i.test(acct)) bad.acct[acct || '(empty)'] = (bad.acct[acct || '(empty)'] || 0) + 1;
+      if (!pr) bad.noPrio++; else if (!/vip|high|low|normal|medium|standard/i.test(pr)) bad.prio[pr] = (bad.prio[pr] || 0) + 1;
+      if (!ca && !so) bad.noCat++;
+    }
+    rows.push([wo, cid, st, cr, pr, ca, so, gxWoPick_(o, 'dow', map), gxWoPick_(o, 'branch', map), open ? 0 : gxWoMs_(gxWoPick_(o, 'updated', map)) || 0, gxWoPick_(o, 'report', map),
+      xy ? xy[0] : null, xy ? xy[1] : null, gxWoPick_(o, 'uid', map), gxWoPick_(o, 'name', map), gxWoPick_(o, 'area', map), gxWoPick_(o, 'product', map), gxWoPick_(o, 'variant', map), acct]);
+  });
+  rows.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
+  const issues = [], open = n.WWR + n.WCM;
+  const names = Object.keys(bad.status);
+  if (names.length) issues.push('Unknown work-order status: ' + names.slice(0, 8).map(function (k) { return '"' + k + '" (' + bad.status[k] + ')'; }).join(', ') + '. Add it to statusValues in GX_WO_MAP.');
+  if (bad.wo) issues.push(bad.wo + ' rows have no readable WO number.');
+  if (bad.cid > open * 0.02) issues.push(bad.cid + ' open work orders have no CID.');
+  if (bad.created > open * 0.02) issues.push(bad.created + ' open work orders have no readable created date.');
+  const pn = Object.keys(bad.prio);
+  if (pn.length) issues.push('Unknown priority: ' + pn.slice(0, 8).join(', ') + '. The priority must be text (VIP, Highest, High, Normal, Low); set "prio" in GX_WO_MAP.');
+  if (open && bad.noPrio === open) issues.push('No work order has a priority. Set "prio" in GX_WO_MAP.');
+  if (open >= 20 && bad.xy > open * 0.2) issues.push(bad.xy + ' of ' + open + ' open work orders have no usable coordinates.');
+  const an = Object.keys(bad.acct), ac = an.reduce(function (a, k) { return a + bad.acct[k]; }, 0);
+  if (open >= 20 && ac > open * 0.2) issues.push(ac + ' of ' + open + ' open work orders have another account status: ' + an.slice(0, 6).map(function (k) { return k + ' (' + bad.acct[k] + ')'; }).join(', ') + '.');
+  if (open >= 20 && bad.noCat === open) issues.push('No work order has a category. Set "cat" in GX_WO_MAP.');
+  if (!open) issues.push('The API answered no open WWR or WCM work order.');
+  return { rows: rows, n: n, issues: issues };
+}
+// A list that suddenly lost more than half of the open work orders of a type is not trusted until three reads agree.
+function gxWoDrop_(old, n) {
+  if (!old) return '';
+  const t = ['WWR', 'WCM'].filter(function (k) { return (old[k] || 0) >= 20 && (n[k] || 0) < old[k] / 2; });
+  return t.map(function (k) { return k + ' fell from ' + old[k] + ' to ' + n[k] + ' open'; }).join(', ');
+}
+
+/* ---------- API call, shared snapshot ---------- */
+function gxWoSince_() { return Date.now() - Math.max(14, +gxWoProp_('GX_WO_DAYS') || 60) * 86400000; }
+function gxWoListQuery_(ty, sid, page) {
+  const extra = gxWoProp_('GX_WO_QUERY').replace(/^[?&]+/, '');
+  return 'limit=' + GX_WO_LIMIT + '&typeCodes=' + ty + '&statusIds=' + sid + (extra ? '&' + extra : '') + '&page=' + page;
+}
+function gxWoFetch_(ty, sid, page) { return gxWoCall_('', gxWoListQuery_(ty, sid, page), false); }
+function gxWoOneRow_(map) {
+  return function (no) { const r = gxWoLookup_({ no: no, path: '/' + no }, map, function (path, query) { return gxWoCall_(path, query, true); }); if (r.unread) throw new Error('unreadable'); return r.rows[0] || null; };
+}
+// One GET. path is '' (list), '/cid/<cid>' or '/<WO number>'. none = true: HTTP 404 means "nothing found" and answers null.
+function gxWoCall_(path, query, none) {
+  const r = UrlFetchApp.fetch(GX_WO_URL + path + (query ? '?' + query : ''), { method: 'get', headers: { Authorization: gxWoProp_('GX_WO_TOKEN'), Accept: 'application/json' }, muteHttpExceptions: true, followRedirects: false });
+  const code = r.getResponseCode();
+  let b = null;
+  try { b = JSON.parse(r.getContentText()); } catch (e) {}
+  const st = b && b.status && typeof b.status === 'object' ? +b.status.code : 200;
+  if (code === 401 || code === 403 || st === 401 || st === 403) throw new Error('GX One rejected the token (HTTP ' + code + '). Renew GX_WO_TOKEN.');
+  // A 404 counts as "nothing found" only as the API's own JSON answer: a wrong path answers plain text.
+  if (none && b && (code === 404 || st === 404)) return null;
+  if (code !== 200 || !b) throw new Error('GX One answered HTTP ' + code + (b ? '' : ' without JSON') + '.');
+  if (st >= 400) throw new Error('GX One answered status ' + st + '.');
+  return b;
+}
+
+/* ---------- one customer or one work order, when a dispatcher searches ----------
+ * GET action=wo&cid=<CID> or action=wo&no=<WO number>: { wo: { mode, lookup: { at, rows, more, unread } } }. Rows have the
+ * same nine values as the list. Shown in the search only; the plan is always made from the list.
+ */
+function gxWoQueryOf_(p) {
+  const cid = String(p.cid || '').replace(/\s/g, ''), no = String(p.no || '').trim().toUpperCase();
+  if (/^\d{4,15}$/.test(cid)) return { cid: cid, path: '/cid/' + cid };
+  if (/^(WWR|WCM)-[A-Z0-9][A-Z0-9-]{3,30}$/.test(no)) return { no: no, path: '/' + no };
+  return null;
+}
+// The work orders of a lookup answer: a list, or one object under result / data.
+function gxWoOnes_(b, map) {
+  const rows = b ? gxWoRows_(b) : null;
+  if (rows) return rows;
+  const c = b ? [b.result, b.data, b.result && (b.result.workOrder || b.result.work_order), b.data && (b.data.workOrder || b.data.work_order)] : [];
+  for (let i = 0; i < c.length; i++) if (c[i] && typeof c[i] === 'object' && !Array.isArray(c[i]) && /^[A-Z]{3}-/i.test(gxWoPick_(c[i], 'wo', map))) return [c[i]];
+  return [];
+}
+// call(path, query) answers a parsed body or null. Only rows that really belong to the question are kept.
+function gxWoLookup_(q, map, call) {
+  const b = call(q.path, '');
+  let raw = gxWoOnes_(b, map), more = false;
+  const pg = b ? gxWoPaging_(b) : {};
+  if (q.cid && raw.length) {
+    const last = pg.pages || (pg.total > raw.length ? Math.ceil(pg.total / raw.length) : 1);
+    for (let n = 2; n <= Math.min(last, 5); n++) raw = raw.concat(gxWoOnes_(call(q.path, 'page=' + n), map));
+    more = last > 5;
+  }
+  // The answer for one CID may leave the CID out of each row.
+  if (q.cid) raw = raw.map(function (o) { return gxWoPick_(o, 'cid', map) ? o : Object.assign({}, o, { cid: q.cid }); });
+  const nz = gxWoNormalize_(raw, map);
+  const seen = {}, rows = nz.rows.filter(function (r) { if (seen[r[0]]) return false; seen[r[0]] = true; return q.cid ? r[1] === q.cid : r[0] === q.no; });
+  return { rows: rows, more: more, unread: raw.filter(function (o) { const w = gxWoPick_(o, 'wo', map).toUpperCase(); return /^(WWR|WCM)-/.test(w) && !seen[w]; }).length };
+}
+function gxWoLookupGet_(mode, p) {
+  const q = gxWoQueryOf_(p);
+  if (!q) return gxJson_({ wo: { mode: mode, lookup: { problem: 'Give a full CID or WO number.' } } });
+  const c = CacheService.getScriptCache(), ck = 'gxwo_q_' + q.path;
+  const hit = c.get(ck);
+  if (hit) return gxJson_({ wo: { mode: mode, lookup: JSON.parse(hit) } });
+  let out;
+  try { out = gxWoLookup_(q, gxWoMap_(), function (path, query) { return gxWoCall_(path, query, true); }); out.at = Date.now(); }
+  catch (e) { out = { problem: String(e.message || e).slice(0, 300) }; }
+  try { c.put(ck, JSON.stringify(out), out.problem ? 10 : 30); } catch (e) {}
+  return gxJson_({ wo: { mode: mode, lookup: out } });
+}
+function gxWoHash_(s) { return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s)).slice(0, 20); }
+const GX_WO_CHUNK = 30000;         // characters per cache entry (an entry holds at most 100 KB)
+function gxWoLoad_() {
+  const c = CacheService.getScriptCache();
+  try {
+    const h = JSON.parse(c.get('gxwo_h') || 'null');
+    if (!h) return null;
+    const ks = []; for (let i = 0; i < h.n; i++) ks.push('gxwo_' + h.id + '_' + i);
+    const all = c.getAll(ks);
+    let s = ''; for (let i = 0; i < ks.length; i++) { if (all[ks[i]] == null) return null; s += all[ks[i]]; }
+    h.rows = JSON.parse(s);
+    return h;
+  } catch (e) { return null; }
+}
+function gxWoSave_(h, rows) {
+  const c = CacheService.getScriptCache(), s = JSON.stringify(rows), m = {};
+  h.n = Math.ceil(s.length / GX_WO_CHUNK); h.id = h.hash;
+  for (let i = 0; i < h.n; i++) m['gxwo_' + h.id + '_' + i] = s.slice(i * GX_WO_CHUNK, (i + 1) * GX_WO_CHUNK);
+  c.putAll(m, 21600);
+  c.put('gxwo_h', JSON.stringify(h), 21600);
+}
+function gxWoRefresh_(old) {
+  const at = Date.now(), since = gxWoSince_(), map = gxWoMap_(), all = gxWoReadOpen_(gxWoFetch_, map, GX_WO_BUDGET, since), nz = gxWoNormalize_(all.raw, map);
+  const issues = all.issues.concat(nz.issues), P = PropertiesService.getScriptProperties();
+  let last = null; try { last = JSON.parse(P.getProperty('GX_WO_LAST') || 'null'); } catch (e) {}
+  // A bad read never replaces the last good one: the caller keeps it and shows the reason.
+  if (!all.complete || issues.length) throw new Error(issues.join(' '));
+  const fell = gxWoDrop_(last && last.n, nz.n);
+  if (fell && (last.low || 0) < 2) { last.low = (last.low || 0) + 1; P.setProperty('GX_WO_LAST', JSON.stringify(last)); throw new Error('Suspicious list, not used yet: ' + fell + ' (read ' + last.low + ' of 3).'); }
+  const fix = gxWoConfirm_(old && old.rows, nz.rows, gxWoOneRow_(map), since, at);
+  if (!last || last.low || last.n.WWR !== nz.n.WWR || last.n.WCM !== nz.n.WCM) P.setProperty('GX_WO_LAST', JSON.stringify({ n: nz.n }));
+  const h = { at: at, since: since, hash: gxWoHash_(JSON.stringify(fix.rows)), counts: nz.n, pages: all.pages };
+  gxWoSave_(h, fix.rows);
+  h.rows = fix.rows;
+  return h;
+}
+// GET action=wo&since=<hash>: { wo: { mode, at, hash, counts, rows | same, problem } }
+function gxWoGet_(user, p) {
+  const mode = gxWoMode_();
+  if (mode === 'off' || (user.role !== 'admin' && !(user.menus || []).some(function (m) { return GX_WO_MENUS.indexOf(m) !== -1; }))) return gxJson_({ wo: { mode: 'off' } });
+  if (p.cid || p.no) return gxWoLookupGet_(mode, p);
+  const c = CacheService.getScriptCache();
+  let s = gxWoLoad_(), problem = c.get('gxwo_err') || '';
+  const ttl = GX_WO_TTL * Math.max(1, Math.ceil(((s && s.pages) || 1) / 20));
+  if (!problem && (!s || Date.now() - s.at > ttl * 1000)) {
+    // One reader at a time; the others answer the snapshot that is there (or wait for the first one).
+    const lock = LockService.getScriptLock();
+    if (!c.get('gxwo_busy') && lock.tryLock(s ? 200 : 5000)) {
+      let mine = false;
+      try { if (!c.get('gxwo_busy')) { c.put('gxwo_busy', '1', 240); mine = true; } } finally { lock.releaseLock(); }   // the plan also uses this lock: never hold it during the read
+      if (mine) {
+        try { s = gxWoRefresh_(s); }
+        catch (e) { problem = String(e.message || e).slice(0, 600); c.put('gxwo_err', problem, 60); }
+        finally { c.remove('gxwo_busy'); }
+      }
+    }
+    if (!s && !problem) { for (let i = 0; i < 10 && !s; i++) { Utilities.sleep(2000); s = gxWoLoad_(); problem = c.get('gxwo_err') || ''; if (problem) break; } if (!s && !problem) problem = 'The first read of GX One is still running.'; }
+  }
+  const out = { mode: mode, problem: problem || null };
+  if (s) {
+    out.at = s.at; out.since = s.since; out.hash = s.hash; out.counts = s.counts;
+    if (p.since && p.since === s.hash) out.same = true; else out.rows = s.rows;
+  }
+  return gxJson_({ wo: out });
+}
+
+/* ---------- run by hand in the editor ----------
+ * gxWoTest: calls the API once and logs the shape of the answer and what the IDS understands from it. Values of customer
+ * fields are not logged, only their type, so the log can be shared.
+ */
+function gxWoTest() {
+  const map = gxWoMap_(), b = gxWoFetch_('WWR', 1, 1), rows = gxWoRows_(b), L = [];
+  const keys = function (o) { return o && typeof o === 'object' && !Array.isArray(o) ? Object.keys(o).join(', ') : Array.isArray(o) ? 'list of ' + o.length : typeof o; };
+  L.push('Top level: ' + keys(b), 'result: ' + keys(b.result), 'data: ' + keys(b.data), 'Paging: ' + JSON.stringify(gxWoPaging_(b)));
+  L.push('Rows on page 1: ' + (rows ? rows.length : 'NOT FOUND'));
+  if (rows && rows.length) {
+    const walk = function (o, pre, d) {
+      Object.keys(o).forEach(function (k) {
+        const v = o[k], p = pre + k;
+        if (v && typeof v === 'object' && !Array.isArray(v) && d < 3) walk(v, p + '.', d + 1);
+        else L.push('  ' + p + ': ' + (v === null ? 'null' : Array.isArray(v) ? 'list(' + v.length + ')' : typeof v === 'string' && /^\d{4}-\d\d-\d\d|^\d\d\/\d\d\/\d{4}/.test(v) ? 'date text like ' + v.replace(/\d/g, '9') : typeof v));
+      });
+    };
+    L.push('Fields of the first row:'); walk(rows[0], '', 0);
+    L.push('Fields found (of ' + rows.length + ' rows):');
+    Object.keys(GX_WO_PATHS).forEach(function (k) { L.push('  ' + k + ': ' + rows.filter(function (o) { return gxWoPick_(o, k, map); }).length); });
+    const form = function (k) { const t = {}; rows.forEach(function (o) { const v = (gxWoPick_(o, k, map).replace(/\d+/g, '9').replace(/[A-Za-z]+/g, 'A') || '(empty)').slice(0, 24); t[v] = (t[v] || 0) + 1; }); return JSON.stringify(t); };
+    L.push('Form of user id: ' + form('uid'), 'Form of CID: ' + form('cid'));
+    L.push('Usable coordinates: ' + rows.filter(function (o) { return gxWoXY_(gxWoPick_(o, 'lat', map), gxWoPick_(o, 'lng', map)); }).length + ' of ' + rows.length);
+    ['status', 'prio', 'cat', 'branch', 'product', 'acct'].forEach(function (k) { const t = {}; rows.forEach(function (o) { const v = gxWoPick_(o, k, map) || '(empty)'; t[v] = (t[v] || 0) + 1; }); L.push('Values of ' + k + ': ' + JSON.stringify(t)); });
+  }
+  const all = gxWoReadOpen_(gxWoFetch_, map, GX_WO_BUDGET, gxWoSince_()), nz = gxWoNormalize_(all.raw, map);
+  L.push('Full read: ' + all.raw.length + ' rows, ' + all.pages + ' pages, complete: ' + all.complete + ' (open, last ' + Math.round((Date.now() - gxWoSince_()) / 86400000) + ' days; GX One holds ' + all.total + ' open in all): ' + all.lists.join(', '));
+  // The form of WO numbers that cannot be read (digits as 9, letters as A), never the number itself.
+  const forms = {};
+  all.raw.forEach(function (o) { const w = gxWoPick_(o, 'wo', map); if (!/^[A-Z]{3}-/i.test(w)) { const k = (w.replace(/\d+/g, '9').replace(/[A-Za-z]+/g, 'A') || '(empty)').slice(0, 30); forms[k] = (forms[k] || 0) + 1; } });
+  if (Object.keys(forms).length) L.push('Other WO number forms: ' + JSON.stringify(forms));
+  const none = {}; all.raw.forEach(function (o) { if (!gxWoPick_(o, 'cid', map)) { const k = gxWoPick_(o, 'wo', map).slice(0, 3) + ' ' + gxWoPick_(o, 'cat', map); none[k] = (none[k] || 0) + 1; } });
+  if (Object.keys(none).length) L.push('Without CID: ' + JSON.stringify(none));
+  L.push('Open for IDS: WWR ' + nz.n.WWR + ', WCM ' + nz.n.WCM);
+  // The two search endpoints, asked with the first work order of the list. Only found / not found is logged.
+  const one = nz.rows[0];
+  if (one) [['cid', { cid: one[1] }], ['WO number', { no: one[0] }]].forEach(function (x) {
+    const q = gxWoQueryOf_(x[1]);
+    if (!q) { L.push('Search by ' + x[0] + ': NOT TESTED, the list gives a value in another form.'); return; }
+    try {
+      const r = gxWoLookup_(q, map, function (path, query) { return gxWoCall_(path, query, true); });
+      L.push('Search by ' + x[0] + ': ' + (r.rows.some(function (y) { return y[0] === one[0]; }) ? 'OK' : 'the work order of the list was NOT FOUND') + ', rows ' + r.rows.length + (r.unread ? ', not readable ' + r.unread : ''));
+    } catch (e) { L.push('Search by ' + x[0] + ': ' + (e.message || e)); }
+  });
+  const acc = {}; all.raw.forEach(function (o) { const v = gxWoPick_(o, 'acct', map) || '(empty)'; acc[v] = (acc[v] || 0) + 1; });
+  L.push('Account status of all open work orders: ' + JSON.stringify(acc));
+  L.push('Without usable coordinates: ' + nz.rows.filter(function (r) { return r[11] == null; }).length + ' of ' + nz.rows.length + '; without name: ' + nz.rows.filter(function (r) { return !r[14]; }).length);
+  const issues = all.issues.concat(nz.issues);
+  L.push(issues.length ? 'PROBLEMS: ' + issues.join(' ') : 'OK: the IDS can use this data. Mode now: ' + gxWoMode_());
+  Logger.log(L.join('\n'));
+}
