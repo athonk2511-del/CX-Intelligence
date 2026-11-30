@@ -1,4 +1,4 @@
-/* VERSI: LIVE7 (2026-12-01) */
+/* VERSI: LIVE8 (2026-12-01) */
 /* CX Intelligence — technician positions from the GX One tracker for the IDS, instead of Traccar.
  *
  * Add this file to the proxy project (+ → Script, name it "track"). It uses gxWoCall_ and GX_WO_TOKEN of wo.gs.
@@ -91,24 +91,24 @@ function gxTrkLinked_(cfgs) {
   return out;
 }
 // Arrival times per work order, from /technician-trackings/<employee id>. A technician is asked only when the number of
-// arrivals changed since the last time, a few per read. st = { day, n: { employee id: count }, a: { WO: [ms, metres, employee id] } }
+// arrivals changed, or every 15 minutes while the phone is sending (arrivedCount also counts older visits, so one WO that
+// closes and one that is reached can leave it unchanged). A few per read, the longest waiting first.
+// st = { day, n: { employee id: [count, asked at] }, a: { WO: [ms, metres, employee id] } }
 // of today; one(employee id) answers that technician's rows.
 const GX_TRK_ARR = 5;
 function gxTrkArrivals_(rows, st, now, one) {
   const day = Math.floor((now + 28800000) / 86400000), day0 = day * 86400000 - 28800000;
   if (!st || st.day !== day) st = { day: day, n: {}, a: {} };
-  let asked = 0;
-  rows.forEach(function (r) {
-    if (!r[9] || st.n[r[0]] === r[9] || asked >= GX_TRK_ARR) return;
-    asked++;
+  const was = function (r) { return st.n[r[0]] || [null, 0]; };
+  rows.filter(function (r) { const w = was(r); return r[9] && (w[0] !== r[9] || (now - w[1] > 15 * 60000 && now - r[4] < 30 * 60000)); })
+    .sort(function (a, b) { return was(a)[1] - was(b)[1]; }).slice(0, GX_TRK_ARR).forEach(function (r) {
     let list; try { list = one(r[0]); } catch (e) { return; }      // asked again at the next read
     list.forEach(function (o) {
       const wo = gxWoText_(gxWoAt_(o, 'number')).toUpperCase(), t = gxTrkMs_(gxWoText_(gxWoAt_(o, 'arrival.arrivedAt'))), m = gxWoText_(gxWoAt_(o, 'arrival.distanceMeters'));
       if (!/^(WWR|WCM)-/.test(wo) || !(t >= day0) || t > now + 5 * 60000) return;
-      const was = st.a[wo];
-      if (!was || t < was[0]) st.a[wo] = [t, m !== '' && isFinite(+m) ? Math.round(+m) : null, r[0]];      // first arrival of the day
+      if (!st.a[wo] || t < st.a[wo][0]) st.a[wo] = [t, m !== '' && isFinite(+m) ? Math.round(+m) : null, r[0]];      // first arrival of the day
     });
-    st.n[r[0]] = r[9];
+    st.n[r[0]] = [r[9], now];
   });
   return st;
 }
@@ -195,7 +195,7 @@ function gxTrackTest() {
     const b = { 'under 2 min': 0, '2-5 min': 0, '5-10 min': 0, '10-60 min': 0, '1-12 h': 0, 'older': 0 };
     nz.rows.forEach(function (r) { const m = (now - r[4]) / 60000; b[m < 2 ? 'under 2 min' : m < 5 ? '2-5 min' : m < 10 ? '5-10 min' : m < 60 ? '10-60 min' : m < 720 ? '1-12 h' : 'older']++; });
     L.push('Age of the last position: ' + JSON.stringify(b));
-    L.push('With work today (position sent to the IDS): ' + nz.rows.filter(function (r) { return r[8]; }).length + ' of ' + nz.rows.length);
+    L.push('With open work (position sent to the IDS): ' + nz.rows.filter(function (r) { return r[8]; }).length + ' of ' + nz.rows.length);
     counts(rows, /^(department|division)\.name$/);
     L.push('With speed: ' + nz.rows.filter(function (r) { return r[5] != null; }).length + ', with battery: ' + nz.rows.filter(function (r) { return r[6] != null; }).length + ', name differs from employee id: ' + nz.rows.filter(function (r) { return r[1] !== r[0]; }).length);
     const off = {}; nz.rows.forEach(function (r) { const k = r[7] || '(empty)'; off[k] = (off[k] || 0) + 1; }); L.push('Office: ' + JSON.stringify(off));

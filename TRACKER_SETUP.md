@@ -7,7 +7,7 @@ Traccar tetap dipakai sampai `GX_TRACK_SOURCE` diisi `gxone`. Pengaturan Traccar
 ## 1. Pasang
 
 1. Upload isi zip ke repo (dan server dashboard).
-2. Apps Script: **+ → Script**, nama `track`, tempel isi `apps-script/track.gs`. Ganti isi `Roles.gs` dan `WO.gs` dengan versi terbaru. Baris pertama tiap file menyebut versinya: `WO.gs` dan `Roles.gs` LIVE6, `track.gs` LIVE7.
+2. Apps Script: **+ → Script**, nama `track`, tempel isi `apps-script/track.gs`. Ganti isi `Roles.gs` dan `WO.gs` dengan versi terbaru. Baris pertama tiap file menyebut versinya: `WO.gs` dan `Roles.gs` LIVE6, `track.gs` LIVE8.
 3. Pilih file **track**, fungsi **gxTrackTest** → **Run**. Salin seluruh log. Log tidak memuat nama, employee ID, atau koordinat.
 4. **Jangan lanjut ke langkah 2 sebelum log diperiksa.**
 
@@ -25,7 +25,7 @@ Kembali ke Traccar: kosongkan `GX_TRACK_SOURCE`, lalu reload semua layar.
 - Team punya tracker lewat teknisi yang dihubungkan. Pemasangan tracker otomatis (AUTO) mati, karena HP melekat pada teknisi.
 - Kalau API tidak mengirim kecepatan, IDS menghitungnya dari dua posisi terakhir. Posisi pertama dianggap masih bergerak, supaya teknisi yang lewat tidak langsung check-in.
 - Posisi yang lebih tua dari 10 menit tidak dipakai untuk auto check-in / check-out, sama seperti sebelumnya. Interval pengiriman aplikasi sebaiknya paling lama 2 menit.
-- Lokasi hanya dikirim ke layar untuk teknisi yang punya WO, sudah tiba di lokasi hari itu, atau dihubungkan ke team. Yang lain hanya namanya, untuk daftar pilihan. Device ID tidak pernah dikirim.
+- Lokasi hanya dikirim ke layar untuk teknisi yang punya WO aktif di GX One atau dihubungkan ke team. Yang lain hanya namanya, untuk daftar pilihan. Device ID tidak pernah dikirim.
 - Teknisi dengan `trackingEnabled` = false tidak ditampilkan.
 - Kalau GX One tidak bisa dibaca tiga kali berturut-turut, IDS menampilkan **GX One tracker not reachable**, dan auto check-in serta alarm berhenti sampai pulih.
 
@@ -39,7 +39,7 @@ Kembali ke Traccar: kosongkan `GX_TRACK_SOURCE`, lalu reload semua layar.
 
 ## Jam tiba sebagai pembanding check-in
 
-- Jam tiba per WO (`arrival.arrivedAt`) dibaca dari `/technician-trackings/:employeeId`, hanya saat jumlah kedatangan teknisi itu berubah dan paling banyak 5 teknisi per pembacaan. Setelah cache kosong, semua jam tiba terkumpul dalam beberapa menit.
+- Jam tiba per WO (`arrival.arrivedAt`) dibaca dari `/technician-trackings/:employeeId`, saat jumlah kedatangan teknisi itu berubah, atau tiap 15 menit selama HP-nya mengirim posisi. Paling banyak 5 teknisi per pembacaan, jadi setelah cache kosong semua jam tiba terkumpul dalam sekitar 10 menit.
 - Kartu WO menampilkan jam tiba dan jaraknya. Selisih sampai 15 menit dianggap **sesuai**. Selisih lebih besar, atau sudah tiba lebih dari 10 menit tapi belum check-in di IDS, masuk panel **VALIDASI GX ONE**.
 - Hanya pembanding: status, urutan, dan ETA tidak berubah.
 - Hanya berlaku kalau `GX_TRACK_SOURCE` = `gxone`.
