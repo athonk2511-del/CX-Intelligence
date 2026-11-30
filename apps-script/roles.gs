@@ -1,4 +1,4 @@
-/* VERSI: LIVE10 (2026-12-01) */
+/* VERSI: LIVE11 (2026-12-01) */
 /* CX Intelligence — users and roles for the Apps Script proxy.
  *
  * Add this file to the proxy project (Apps Script editor → + → Script, name it "roles").
@@ -211,15 +211,38 @@ function gxIdsCanUse_(user, type) {
   return (user.menus || []).indexOf(type === 'WCM' ? 'dispatchWcm' : 'dispatch') !== -1;
 }
 function gxIdsEmpty_() { return { rev: 0, at: 0, by: '', cfg: null, revs: {}, plans: {}, meta: {}, log: [] }; }
-function gxIdsLoad_(type) {
-  const cache = CacheService.getScriptCache(), hit = cache.get('gxids_' + type);
-  if (hit) { try { return JSON.parse(hit); } catch (e) {} }
+// The plan in the script cache, in parts: one cache entry holds at most 100 KB, and a plan that no longer fits would be read
+// from dozens of properties on every poll of every screen. The head names the parts, so old and new parts never mix, and
+// holds the first characters of the plan (revision and time): they are compared with the stored plan before every change and
+// once a minute when reading, so a copy left behind by another version of this script is never used to write.
+const GX_IDS_CACHE_PART = 30000;
+function gxIdsCachePut_(type, s) {
+  const c = CacheService.getScriptCache(), id = Utilities.getUuid().slice(0, 8), n = Math.ceil(s.length / GX_IDS_CACHE_PART), m = {};
+  for (let i = 0; i < n; i++) m['gxids_' + type + '_' + id + '_' + i] = s.slice(i * GX_IDS_CACHE_PART, (i + 1) * GX_IDS_CACHE_PART);
+  c.remove('gxids_' + type);      // the copy of the older version, so a rollback never reads an old plan
+  try { c.putAll(m, 21600); c.put('gxidsh_' + type, id + '|' + n + '|' + s.slice(0, 40), 21600); c.put('gxidsv_' + type, '1', 60); } catch (e) { c.remove('gxidsh_' + type); }
+}
+function gxIdsCacheGet_(type, strict) {
+  const c = CacheService.getScriptCache(), h = String(c.get('gxidsh_' + type) || '').split('|'), n = +h[1] || 0;
+  if (!n) return null;
+  if (strict || !c.get('gxidsv_' + type)) {
+    if (String(gxProps_().getProperty('GX_IDS_' + type + '_0') || '').slice(0, 40) !== h.slice(2).join('|')) return null;
+    c.put('gxidsv_' + type, '1', 60);
+  }
+  const ks = []; for (let i = 0; i < n; i++) ks.push('gxids_' + type + '_' + h[0] + '_' + i);
+  const all = c.getAll(ks);
+  let s = ''; for (let i = 0; i < n; i++) { if (all[ks[i]] == null) return null; s += all[ks[i]]; }
+  try { return JSON.parse(s); } catch (e) { return null; }
+}
+function gxIdsLoad_(type, strict) {
+  const hit = gxIdsCacheGet_(type, strict);
+  if (hit) return hit;
   const P = gxProps_(), n = +(P.getProperty('GX_IDS_' + type + '_N') || 0);
   let s = '';
   for (let i = 0; i < n; i++) s += P.getProperty('GX_IDS_' + type + '_' + i) || '';
   let st = gxIdsEmpty_();
   if (s) { try { st = JSON.parse(s); } catch (e) {} }
-  try { cache.put('gxids_' + type, JSON.stringify(st), 21600); } catch (e) {}
+  gxIdsCachePut_(type, JSON.stringify(st));
   return st;
 }
 function gxIdsSave_(type, st) {
@@ -229,7 +252,7 @@ function gxIdsSave_(type, st) {
   m['GX_IDS_' + type + '_N'] = String(n);
   P.setProperties(m);
   for (let i = n; i < old; i++) P.deleteProperty('GX_IDS_' + type + '_' + i);
-  try { CacheService.getScriptCache().put('gxids_' + type, s, 21600); } catch (e) { CacheService.getScriptCache().remove('gxids_' + type); }
+  gxIdsCachePut_(type, s);
 }
 
 // GET action=ids&type=WWR&since=<rev>: the whole shared plan, or { same: true } when nothing changed since <rev>.
@@ -248,7 +271,7 @@ function gxIdsPost_(user, req) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    const st = gxIdsLoad_(type), base = req.base || {}, parts = req.parts || {}, conflicts = [];
+    const st = gxIdsLoad_(type, true), base = req.base || {}, parts = req.parts || {}, conflicts = [];
     st.revs = st.revs || {}; st.plans = st.plans || {}; st.meta = st.meta || {}; st.log = st.log || [];
     let changed = false;
     Object.keys(parts).forEach(id => {

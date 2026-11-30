@@ -7,7 +7,7 @@ Traccar tetap dipakai sampai `GX_TRACK_SOURCE` diisi `gxone`. Pengaturan Traccar
 ## 1. Pasang
 
 1. Upload isi zip ke repo (dan server dashboard).
-2. Apps Script: **+ → Script**, nama `track`, tempel isi `apps-script/track.gs`. Ganti isi `Roles.gs` dan `WO.gs` dengan versi terbaru. Baris pertama tiap file menyebut versinya: `WO.gs` LIVE6, `Roles.gs` LIVE10, `track.gs` LIVE10.
+2. Apps Script: **+ → Script**, nama `track`, tempel isi `apps-script/track.gs`. Ganti isi `Roles.gs` dan `WO.gs` dengan versi terbaru. Baris pertama tiap file menyebut versinya: `WO.gs` LIVE6, `Roles.gs` LIVE11, `track.gs` LIVE11.
 3. Pilih file **track**, fungsi **gxTrackTest** → **Run**. Salin seluruh log. Log tidak memuat nama, employee ID, atau koordinat.
 4. **Jangan lanjut ke langkah 2 sebelum log diperiksa.**
 

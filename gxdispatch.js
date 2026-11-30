@@ -1,4 +1,4 @@
-// VERSI: LIVE10 (2026-12-01)
+// VERSI: LIVE11 (2026-12-01)
 // GlobalXtreme BI — IDS (Intelligence Dispatch System). One instance per work-order type: WWR and WCM run as separate pages.
 // Grid first: open jobs (latest WO per CID, still open) are grouped into fixed grid cells. A busy cell (more than gridMin WO)
 // gets its own anchor team, busy cells ranked by their total job score, then as many teams as it needs. A share of the teams
@@ -1241,7 +1241,7 @@ class Dispatch {
       const got = [], no = [];
       nm.split(/&|\+|\/|,|;|\bdan\b|\band\b/i).map(x => x.trim()).filter(Boolean).forEach(part => {
         const w = words(part).filter(x => x.length >= 3);
-        const fit = w.length ? all.filter(t => !used.some(u => sameTech(u, t.name, t.id)) && w.every(x => words(t.name).some(y => y === x || (x.length >= 4 && y.startsWith(x)) || (y.length >= 4 && x.startsWith(y))))) : [];
+        const fit = w.length ? all.filter(t => !used.some(u => sameTech(u, t.name, t.id)) && w.every(x => words(t.name).some(y => y === x || (x.length >= 4 && y.startsWith(x))))) : [];
         const exact = fit.filter(t => w.every(x => words(t.name).includes(x))), pick = fit.length === 1 ? fit[0] : exact.length === 1 ? exact[0] : null;
         if (!pick) { no.push(part + (fit.length > 1 ? ' (' + fit.length + ' orang cocok)' : '')); return; }
         const link = pick.name.replace(/[,|]/g, ' ') + (pick.id ? '|' + pick.id : ''); got.push(link); used.push(linkOf(link));

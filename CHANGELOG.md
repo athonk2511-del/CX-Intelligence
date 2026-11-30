@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-01 f (IDS: plan besar tetap cepat)
+
+### Fixed
+
+- Plan bersama yang melewati 100 KB tidak lagi gagal masuk cache proxy, sehingga tidak dibaca dari puluhan Script property di setiap penyegaran layar. Cara penyimpanan plan tidak berubah.
+- Isi teknisi otomatis tidak lagi mencocokkan nama team yang lebih panjang dari nama teknisi (misalnya "Armaji" dengan "Arma").
+- `gxStatus` menampilkan ukuran plan dan kapan terakhir disimpan.
+
 ## 2026-12-01 e (IDS: hubungkan teknisi lebih cepat)
 
 ### Added

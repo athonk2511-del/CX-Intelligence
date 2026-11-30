@@ -1,4 +1,4 @@
-/* VERSI: LIVE10 (2026-12-01) */
+/* VERSI: LIVE11 (2026-12-01) */
 /* CX Intelligence — technician positions from the GX One tracker for the IDS, instead of Traccar.
  *
  * Add this file to the proxy project (+ → Script, name it "track"). It uses gxWoCall_ and GX_WO_TOKEN of wo.gs.
@@ -254,9 +254,9 @@ function gxSwitch_(key, value) {
 }
 // How many teams of each IDS are linked to a GX One technician.
 function gxLinkedTeams_(type) {
-  return ((((gxIdsLoad_(type).cfg) || {}).crew) || []).filter(function (x) { return x && String(x.gx || '').trim(); }).length;
+  return ((((gxIdsLoad_(type, true).cfg) || {}).crew) || []).filter(function (x) { return x && String(x.gx || '').trim(); }).length;
 }
-function gxTeams_(type) { return Math.round(+((gxIdsLoad_(type).cfg || {}).teams) || 0); }
+function gxTeams_(type) { return Math.round(+((gxIdsLoad_(type, true).cfg || {}).teams) || 0); }
 // IDS uses the GX One tracker. Refused while no team is linked: the IDS would have no tracker at all.
 function gxTrackerOn() {
   if (!gxLinkedTeams_('WWR') && !gxLinkedTeams_('WCM')) { Logger.log('TIDAK DINYALAKAN: belum ada team yang dihubungkan ke Teknisi GX One (Teams & crew).'); return; }
@@ -270,9 +270,14 @@ function gxWoLiveOff() { gxSwitch_('GX_WO_MODE', 'off'); }
 // What is on now. Shows no token.
 function gxStatus() {
   const P = PropertiesService.getScriptProperties();
+  const plan = function (t) {
+    const st = gxIdsLoad_(t, true);
+    return t + ': ' + Math.round(JSON.stringify(st).length / 1000) + ' ribu karakter, disimpan terakhir ' + (st.at ? Utilities.formatDate(new Date(st.at), 'Asia/Makassar', 'dd/MM HH:mm:ss') : 'belum pernah') + (st.by ? ' oleh ' + st.by : '');
+  };
   Logger.log(['Tracker IDS   : ' + (gxTrkOn_() ? 'GX One' : 'Traccar'),
     'Work order IDS: ' + { live: 'LIVE dari GX One', compare: 'file CSV (mode uji)', off: 'file CSV' }[gxWoMode_()],
     'Token GX One  : ' + (P.getProperty('GX_WO_TOKEN') ? 'terisi' : 'KOSONG'),
     'Team terhubung ke teknisi: WWR ' + gxLinkedTeams_('WWR') + ' dari ' + gxTeams_('WWR') + ', WCM ' + gxLinkedTeams_('WCM') + ' dari ' + gxTeams_('WCM'),
+    'Plan bersama ' + plan('WWR'), 'Plan bersama ' + plan('WCM'),
     'Jumlah Script properties: ' + P.getKeys().length].join('\n'));
 }
