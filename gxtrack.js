@@ -1,3 +1,4 @@
+// VERSI: LIVE6 (2026-12-01)
 // GlobalXtreme BI — field technician tracking. Reads a Traccar server (REST + WebSocket)
 // or, in demo mode, simulates technicians driving to real customer locations.
 const KEY = 'gx.traccar.v1';
@@ -134,11 +135,12 @@ class Demo {
 export function gxDevices(rows, prev) {
   const was = new Map((prev || []).map(d => [d.uniqueId, d]));
   return rows.map(([emp, name, lat, lng, t, speed, battery, office]) => {
+    if (lat == null || lng == null) return { id: 'gx:' + emp, uniqueId: emp, name, src: 'gxone', last: null, lat: null, lng: null, speed: 0, battery: null, branch: office };
     const p = was.get(emp);
     let v = speed;
     if (v == null) {
       if (p && p.last === t) v = p.speed;
-      else { const dt = p && p.last ? (t - p.last) / 1000 : 0; v = dt >= 5 && dt <= 900 ? dist(p.lat, p.lng, lat, lng) / dt * 3.6 : 20; }
+      else { const dt = p && p.last && p.lat != null ? (t - p.last) / 1000 : 0; v = dt >= 5 && dt <= 900 ? dist(p.lat, p.lng, lat, lng) / dt * 3.6 : 20; }
     }
     return { id: 'gx:' + emp, uniqueId: emp, name, src: 'gxone', last: t, lat, lng, speed: Math.round(v * 10) / 10, battery: battery == null ? null : Math.round(battery), branch: office };
   });

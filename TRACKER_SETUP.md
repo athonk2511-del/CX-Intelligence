@@ -7,14 +7,14 @@ Traccar tetap dipakai sampai `GX_TRACK_SOURCE` diisi `gxone`. Pengaturan Traccar
 ## 1. Pasang
 
 1. Upload isi zip ke repo (dan server dashboard).
-2. Apps Script: **+ → Script**, nama `track`, tempel isi `apps-script/track.gs`. Ganti isi `Roles.gs` dengan `apps-script/roles.gs`. `WO.gs` harus versi 30 November (berisi `gxWoTech_`).
+2. Apps Script: **+ → Script**, nama `track`, tempel isi `apps-script/track.gs`. Ganti isi `Roles.gs` dan `WO.gs` dengan versi terbaru. Baris pertama ketiga file harus menyebut versi yang sama, misalnya `VERSI: LIVE6`.
 3. Pilih file **track**, fungsi **gxTrackTest** → **Run**. Salin seluruh log. Log tidak memuat nama, employee ID, atau koordinat.
 4. **Jangan lanjut ke langkah 2 sebelum log diperiksa.**
 
 ## 2. Aktifkan
 
 1. **Deploy → Manage deployments → Edit → New version → Deploy.**
-2. Hubungkan team ke teknisi di **Teams & crew → Teknisi GX One**, di IDS WWR dan WCM. Tracker mengikuti teknisi itu; identifier Traccar tidak dipakai.
+2. Hubungkan team ke teknisi di **Teams & crew → Teknisi GX One**, di IDS WWR dan WCM. Teknisi dicocokkan lewat employee ID, jadi nama yang ditulis berbeda di WO dan tracker tidak masalah. Identifier Traccar tidak dipakai.
 3. Script property `GX_TRACK_SOURCE` = `gxone`.
 4. Reload semua layar. Di **Info & legenda** harus muncul **Live from GX One tracker**.
 
@@ -25,6 +25,7 @@ Kembali ke Traccar: kosongkan `GX_TRACK_SOURCE`, lalu reload semua layar.
 - Team punya tracker lewat teknisi yang dihubungkan. Pemasangan tracker otomatis (AUTO) mati, karena HP melekat pada teknisi.
 - Kalau API tidak mengirim kecepatan, IDS menghitungnya dari dua posisi terakhir. Posisi pertama dianggap masih bergerak, supaya teknisi yang lewat tidak langsung check-in.
 - Posisi yang lebih tua dari 10 menit tidak dipakai untuk auto check-in / check-out, sama seperti sebelumnya. Interval pengiriman aplikasi sebaiknya paling lama 2 menit.
+- Lokasi hanya dikirim ke layar untuk teknisi yang punya WO, sudah tiba di lokasi hari itu, atau dihubungkan ke team. Yang lain hanya namanya, untuk daftar pilihan. Device ID tidak pernah dikirim.
 - Teknisi dengan `trackingEnabled` = false tidak ditampilkan.
 - Kalau GX One tidak bisa dibaca tiga kali berturut-turut, IDS menampilkan **GX One tracker not reachable**, dan auto check-in serta alarm berhenti sampai pulih.
 

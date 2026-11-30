@@ -1,3 +1,4 @@
+/* VERSI: LIVE6 (2026-12-01) */
 /* CX Intelligence — live work orders from GX One for the IDS.
  *
  * Add this file to the proxy project (Apps Script editor → + → Script, name it "wo"). See WO_LIVE_SETUP.md.
@@ -40,6 +41,7 @@ const GX_WO_PATHS = {
   report: ['report.status', 'latest_report_status'],
   updated: ['updatedAt', 'updated_at'],
   tech: ['technician.fullName', 'technician_captain', 'technician.name'],
+  techId: ['technician.employeeId'],
   lat: ['latitude', 'lat'],
   lng: ['longitude', 'lng'],
   uid: ['service_location_id', 'serviceLocation.locationId'],
@@ -237,7 +239,7 @@ function gxWoTech_(o, map) { return /^(cancel|reschedul)/i.test(gxWoPick_(o, 're
 function gxWoDone_(st) { return st === 'Closed' || st === 'Cancelled' || st === 'Checked Out'; }
 // Work orders the IDS uses: [wo, cid, status, created, priority, category, solution, date of work, branch, finished at
 // (ms, 0 when not finished), latest report status, latitude, longitude,
-// user id, customer name, area, product, variant, account status, technician]. The customer columns are what the IDS showed
+// user id, customer name, area, product, variant, account status, technician, technician's employee id]. The customer columns are what the IDS showed
 // from the customer file before; the technician is the one assigned in GX One. Phone, address and notes never leave the proxy.
 function gxWoNormalize_(raw, map) {
   const rows = [], bad = { status: {}, cid: 0, created: 0, wo: 0, prio: {}, noPrio: 0, noCat: 0, xy: 0, acct: {} }, n = { WWR: 0, WCM: 0 };
@@ -262,7 +264,7 @@ function gxWoNormalize_(raw, map) {
       if (!ca && !so) bad.noCat++;
     }
     rows.push([wo, cid, st, cr, pr, ca, so, gxWoPick_(o, 'dow', map), gxWoPick_(o, 'branch', map), open ? 0 : gxWoMs_(gxWoPick_(o, 'updated', map)) || 0, gxWoPick_(o, 'report', map),
-      xy ? xy[0] : null, xy ? xy[1] : null, gxWoPick_(o, 'uid', map), gxWoPick_(o, 'name', map), gxWoPick_(o, 'area', map), gxWoPick_(o, 'product', map), gxWoPick_(o, 'variant', map), acct, gxWoTech_(o, map)]);
+      xy ? xy[0] : null, xy ? xy[1] : null, gxWoPick_(o, 'uid', map), gxWoPick_(o, 'name', map), gxWoPick_(o, 'area', map), gxWoPick_(o, 'product', map), gxWoPick_(o, 'variant', map), acct, gxWoTech_(o, map), gxWoTech_(o, map) ? gxWoPick_(o, 'techId', map) : '']);
   });
   rows.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
   const issues = [], open = n.WWR + n.WCM;

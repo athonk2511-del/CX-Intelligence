@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-01 c (IDS: teknisi GX One lewat employee ID)
+
+### Changed
+
+- Team, WO, dan tracker GX One dicocokkan lewat **employee ID**; nama hanya cadangan. Hubungan yang dibuat tanpa ID tetap berlaku lewat nama.
+- Lokasi teknisi hanya dikirim ke layar untuk yang punya WO, sudah tiba hari itu, atau dihubungkan ke team.
+- Nomor versi ditulis di baris pertama `wo.gs`, `roles.gs`, `track.gs`, `gxdispatch.js`, `gxdata.js`, dan `gxtrack.js`.
+
 ## 2026-12-01 b (IDS: tracker internal GX One)
 
 ### Added
