@@ -1,4 +1,4 @@
-// VERSI: LIVE16 (2026-12-01)
+// VERSI: LIVE19 (2026-12-01)
 // GlobalXtreme BI — Google Sheets data layer.
 // Pushes aggregation into Google's Visualization Query API so the dashboard
 // stays fast as the source sheet grows to a full year of rows.
@@ -1306,7 +1306,7 @@ export async function runSwapAnalysis(onProgress, seg = 'retail') {
   const rows = [];
   let scanned = 0;
   for (let offset = 0; ; offset += CHUNK) {
-    const r = await gviz(TABS.customers, `select I, G, A, W, C, J, L, N, K limit ${CHUNK} offset ${offset}`, true);
+    const r = await gviz(TABS.customers, `select I, G, A, W, C, J, L, N, K, M, E limit ${CHUNK} offset ${offset}`, true);
     rows.push(...r.rows.filter(x => inSeg(seg, x[7])));
     scanned += r.rows.length;
     if (onProgress) onProgress(scanned);
@@ -1342,7 +1342,7 @@ export async function runSwapAnalysis(onProgress, seg = 'retail') {
   const samples = [];
   const relocSamples = [];
   const realByMonth = {};
-  const cls = [];
+  const cls = [], nextIdx = [];
   const replacementIdx = new Set();
 
   rows.forEach(([coord, status, name, phone, branch, , term], idx) => {
@@ -1358,7 +1358,7 @@ export async function runSwapAnalysis(onProgress, seg = 'retail') {
       const hits = liveAtCoord.get(ck);
       const match = hits && hits.find(h => (nm && h.name === nm) || (ph && h.phone === ph));
       if (match) {
-        swaps++; cls[idx] = 'swap'; replacementIdx.add(match.idx);
+        swaps++; cls[idx] = 'swap'; nextIdx[idx] = match.idx; replacementIdx.add(match.idx);
         byBranch.set(bk, (byBranch.get(bk) || 0) + 1);
         if (samples.length < 8) samples.push({ name: String(name || ''), branch: bk.replace(/^GlobalXtreme\s*/, ''), coord: ck });
         return;
@@ -1377,7 +1377,7 @@ export async function runSwapAnalysis(onProgress, seg = 'retail') {
       return Math.abs(h.start - termDate) <= RELOCATION_WINDOW * DAY;
     });
     if (moved) {
-      relocations++; cls[idx] = 'reloc'; replacementIdx.add(moved.idx);
+      relocations++; cls[idx] = 'reloc'; nextIdx[idx] = moved.idx; replacementIdx.add(moved.idx);
       relocByBranch.set(bk, (relocByBranch.get(bk) || 0) + 1);
       if (relocSamples.length < 8) relocSamples.push({
         name: String(name || ''), branch: bk.replace(/^GlobalXtreme\s*/, ''),
@@ -1459,8 +1459,10 @@ export async function runSwapAnalysis(onProgress, seg = 'retail') {
   };
 
   const realChurn = terminations - swaps - relocations;
+  let early = null;
+  try { early = earlyStops(rows, cls, nextIdx, new Date()); } catch (e) { early = { error: e.message }; }
   return {
-    cohort,
+    cohort, early,
     scanned: rows.length, terminations, swaps, relocations, changeOwnership, undatedTerm,
     realChurn, realByMonth,
     relocationShare: pct(relocations, terminations),
@@ -1471,6 +1473,108 @@ export async function runSwapAnalysis(onProgress, seg = 'retail') {
     byBranch: [...byBranch.entries()].map(([key, value]) => ({ key: key.replace(/^GlobalXtreme\s*/, ''), value })).sort((a, b) => b.value - a.value),
     samples,
   };
+}
+
+/* ---------- early stop: customers who stopped within 3, 6 and 12 months (2026-12-01) ----------
+   rows: [coordinate, status, name, phone, branch, start J, expiration L, plan N, grace K, product M, CID E].
+   cls / nextIdx: swap and relocation found by runSwapAnalysis (row → class, row → the account that continues it).
+   • Stopped = status Termination that is not a swap or relocation and was not continued by another account of the same
+     customer that has ended too (start within RELOCATION_WINDOW days of this end).
+   • Length = Start Date to Expiration (Grace when Expiration is empty or before the start), never past the data date.
+     A continuing account takes over the start of the account before it. Whole calendar days, compared with the same date
+     3, 6 or 12 months later: exactly 3 months is "within 3 months".
+   • Blocked is counted apart (Grace, else Expiration): those customers can come back.
+   Every termination ends in exactly one line of `bridge`; `ok` is false when any total does not add up. */
+export const EARLY_H = [3, 6, 12];
+export function addMonths(d, n) {
+  const t = new Date(d.getFullYear(), d.getMonth() + n, 1), last = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
+  return new Date(t.getFullYear(), t.getMonth(), Math.min(d.getDate(), last));
+}
+export function earlyStops(rows, cls, nextIdx, now) {
+  const H = EARLY_H, W = RELOCATION_WINDOW, day0 = v => { const d = parseAnyDate(v); return d ? new Date(d.getFullYear(), d.getMonth(), d.getDate()) : null; };
+  const st = v => String(v || '').replace(/\s+/g, ' ').trim(), norm = v => st(v).toLowerCase(), phone = v => { const d = String(v || '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(-9) : ''; };
+  const isTerm = s => /^termination$/i.test(s), isOwn = s => /^change\s*(of\s*)?ownership$/i.test(s), never = s => /pending|cancel/i.test(s), isBlk = s => /^blocked$/i.test(s);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()), mk = d => d.getFullYear() * 12 + d.getMonth(), gap = (a, b) => Math.round((a - b) / DAY);
+  const dupe = new Set(), seen = new Set(), mixed = new Map();
+  const A = rows.map((r, i) => {
+    const status = st(r[1]), cid = String(r[10] == null ? '' : r[10]).trim(), start = day0(r[5]), exp = day0(r[6]), grace = day0(r[8]);
+    // The same account listed twice: same CID, status and start.
+    if (cid) { const k = [cid, status.toLowerCase(), st(r[5])].join('|'), q = cid + '|' + st(r[5]); if (seen.has(k)) dupe.add(i); else seen.add(k); if (!isOwn(status) && !never(status)) { const v = mixed.get(q); mixed.set(q, v === undefined || v === isTerm(status) ? isTerm(status) : 'mixed'); } }
+    // The first usable date, in the order of the status.
+    const list = (isBlk(status) ? [grace, exp] : [exp, grace]).filter(Boolean), end = start ? list.find(d => d >= start) || null : list[0] || null;
+    return { i, status, start, end, badEnd: !end && list.length > 0, ids: [norm(r[2]) && 'n:' + norm(r[2]), phone(r[3]) && 'p:' + phone(r[3]), cid && 'c:' + cid.toLowerCase()].filter(Boolean),
+      branch: st(r[4]).replace(/^GlobalXtreme\s*/i, '') || 'Unknown', pkg: pkgGroup(r[9], r[7]) };
+  });
+  // Data date: the newest start that is not in the future. Later days are not in the data yet.
+  let asOf = null; A.forEach(a => { if (a.start && a.start <= today && !never(a.status) && (!asOf || a.start > asOf)) asOf = a.start; });
+  if (!asOf) return { ok: true, empty: true };
+  // Continued by an account of the same customer that has ended too.
+  const ended = new Map();
+  A.forEach(a => { if (dupe.has(a.i) || !a.start || a.start > asOf || !(isTerm(a.status) || isOwn(a.status))) return; a.ids.forEach(k => { if (!ended.has(k)) ended.set(k, []); ended.get(k).push(a); }); });
+  const next = new Map(), kind = [];
+  A.forEach(a => {
+    if (!isTerm(a.status) || dupe.has(a.i)) return;
+    if (cls[a.i] === 'swap' || cls[a.i] === 'reloc') { kind[a.i] = cls[a.i]; if (nextIdx[a.i] != null) next.set(a.i, nextIdx[a.i]); return; }
+    if (!a.start || !a.end) return;
+    const c = [...new Set(a.ids.flatMap(k => ended.get(k) || []))].filter(b => b.i !== a.i && b.start > a.start && Math.abs(gap(b.start, a.end)) <= W && (!b.end || b.end > a.end))
+      .sort((x, y) => Math.abs(gap(x.start, a.end)) - Math.abs(gap(y.start, a.end)) || x.i - y.i)[0];
+    if (c) { kind[a.i] = 'continued'; next.set(a.i, c.i); }
+  });
+  // The start a continuing account takes over (not from an account that had ended long before it started).
+  const from = new Map(), since = new Map();
+  next.forEach((to, i) => { if (!from.has(to)) from.set(to, []); from.get(to).push(i); });
+  const startOf = (i, path) => {
+    if (since.has(i)) return since.get(i);
+    const a = A[i]; let s = a.start; if (path.has(i)) return s; path.add(i);
+    (from.get(i) || []).forEach(p => { const b = A[p]; if (!a.start || !b.start || !b.end || gap(a.start, b.end) > W) return; const t = startOf(p, path); if (t && t < s) s = t; });
+    path.delete(i); since.set(i, s); return s;
+  };
+  let returned = 0; next.forEach((to, i) => { const a = A[to], b = A[i]; if (kind[i] === 'swap' && a.start && b.end && gap(a.start, b.end) > W) returned++; });
+  const within = (s, e) => { for (let k = 0; k < H.length; k++) if (e <= addMonths(s, H[k])) return k; return H.length; };
+  const bridge = { terminations: 0, swap: 0, reloc: 0, continued: 0, duplicate: 0, noStart: 0, noEnd: 0, future: 0, stopped: 0 };
+  const zero = () => [0, 0, 0, 0], ws = mk(asOf) - 11, all = zero(), y12 = zero(), blocked = zero(), byM = new Map(), cohort = new Map(), B = new Map(), K = new Map();
+  let capped = 0, graceUsed = 0, blkNoDate = 0, active = 0, ownership = 0, notStarted = 0;
+  for (let m = ws; m <= mk(asOf); m++) byM.set(m, zero());
+  const at = (M, k, f) => { if (!M.has(k)) M.set(k, f()); return M.get(k); };
+  const lines = [];
+  A.forEach(a => {
+    const term = isTerm(a.status); if (term) bridge.terminations++;
+    if (dupe.has(a.i)) { if (term) bridge.duplicate++; return; }
+    if (term && kind[a.i]) { bridge[kind[a.i]]++; return; }
+    if (isOwn(a.status)) { ownership++; return; }
+    if (never(a.status)) { notStarted++; return; }
+    if (!a.start) { if (term) bridge.noStart++; return; }
+    if (a.start > asOf) { if (term) bridge.future++; return; }
+    const s = startOf(a.i, new Set()); let end = null, stop = -1, blk = -1;
+    if (term || isBlk(a.status)) {
+      end = a.end;
+      if (!end) { if (term) { bridge.noEnd++; return; } blkNoDate++; }
+      else { if (end > asOf) { end = asOf; if (term) capped++; } if (term && !(day0(rows[a.i][6]) >= a.start)) graceUsed++; const w = within(s, end); if (term) stop = w; else { blk = w; blocked[w]++; } }
+    } else active++;
+    lines.push({ s, stop, blk, a });
+    if (stop >= 0) {
+      bridge.stopped++; all[stop]++;
+      if (mk(end) >= ws) { y12[stop]++; byM.get(mk(end))[stop]++; }
+      at(B, a.branch, zero)[stop]++; at(K, a.pkg, zero)[stop]++;
+    }
+  });
+  // Start months. A month counts for a horizon when its last day is that many months old.
+  lines.forEach(l => { const c = at(cohort, mk(l.s), () => ({ mk: mk(l.s), n: 0, stop: zero(), blk: zero() })); c.n++; if (l.stop >= 0) c.stop[l.stop]++; if (l.blk >= 0) c.blk[l.blk]++; });
+  const cum = (z, k) => z.slice(0, k + 1).reduce((x, y) => x + y, 0), lab = m => MON3[((m % 12) + 12) % 12] + " '" + String(Math.floor(m / 12)).slice(2);
+  const ripe = (m, k) => addMonths(new Date(Math.floor(m / 12), m % 12 + 1, 0), H[k]) <= asOf;
+  const lastRipe = k => { let m = mk(asOf); while (!ripe(m, k)) m--; return m; };
+  const rateOf = (k, pick) => { const to = lastRipe(k), fromM = to - 11, r = { n: 0, stop: 0, blk: 0, label: lab(fromM) + ' – ' + lab(to) }; lines.forEach(l => { const m = mk(l.s); if (m < fromM || m > to || (pick && !pick(l))) return; r.n++; if (l.stop >= 0 && l.stop <= k) r.stop++; if (l.blk >= 0 && l.blk <= k) r.blk++; }); return { ...r, rate: r.n ? r.stop / r.n : null, rateBlk: r.n ? (r.stop + r.blk) / r.n : null }; };
+  const rowsOf = (M, f) => [...M.entries()].map(([label, z]) => ({ label, z, total: cum(z, 3), cum: H.map((x, k) => cum(z, k)), rate: H.map((x, k) => rateOf(k, l => f(l) === label)) })).sort((x, y) => y.total - x.total);
+  lines.forEach(l => { at(B, l.a.branch, zero); at(K, l.a.pkg, zero); });
+  const top3 = lastRipe(0), cohorts = [];
+  for (let m = top3 - 23; m <= top3; m++) { const c = cohort.get(m) || { mk: m, n: 0, stop: zero(), blk: zero() }; cohorts.push({ mk: m, label: lab(m), n: c.n, stop: H.map((x, k) => ripe(m, k) ? cum(c.stop, k) : null), rate: H.map((x, k) => ripe(m, k) && c.n ? cum(c.stop, k) / c.n : null), blk: H.map((x, k) => ripe(m, k) ? cum(c.blk, k) : null) }); }
+  const sum = z => z.reduce((x, y) => x + y, 0), sumM = M => [...M.values()].reduce((x, z) => x + sum(z), 0), b = bridge;
+  const ok = b.terminations === b.swap + b.reloc + b.continued + b.duplicate + b.noStart + b.noEnd + b.future + b.stopped && sum(all) === b.stopped && sumM(B) === b.stopped && sumM(K) === b.stopped
+    && [...cohort.values()].reduce((x, c) => x + sum(c.stop), 0) === b.stopped && sum(y12) === sumM(byM) && lines.length === active + b.stopped + sum(blocked) + blkNoDate
+    && rows.length >= lines.length;
+  return { ok, asOf, h: H, bridge, all, y12, cum: H.map((x, k) => cum(all, k)), cum12: H.map((x, k) => cum(y12, k)), total12: sum(y12), blocked, blockedCum: H.map((x, k) => cum(blocked, k)), blkNoDate,
+    windowLabel: lab(ws) + ' – ' + lab(mk(asOf)), rate: H.map((x, k) => rateOf(k)), cohorts, branches: rowsOf(B, l => l.a.branch), packages: rowsOf(K, l => l.a.pkg),
+    byMonth: [...byM.entries()].map(([m, z]) => ({ mk: m, label: lab(m), a: z[0], b: z[1], c: z[2], d: z[3] })), capped, graceUsed, returned, conflicts: [...mixed.values()].filter(v => v === 'mixed').length, active, ownership, notStarted, lines: lines.length };
 }
 
 /* ---------- period comparison ----------

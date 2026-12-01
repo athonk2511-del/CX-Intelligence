@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-01 n (Growth & churn: pelanggan yang berhenti dalam 3, 6, dan 12 bulan)
+
+### Added
+
+- **Growth & churn (Retail dan Intracity):** jumlah pelanggan yang berhenti ≤ 3, ≤ 6, ≤ 12 bulan, persentase per bulan mulai, per kota, per paket, per bulan berhenti, dan rekonsiliasi dari seluruh data Termination.
+- **Executive overview dan PDF-nya:** ringkasan yang sama untuk Retail.
+- Lama berlangganan = Start Date sampai Expiration (Grace kalau Expiration kosong atau sebelum Start Date). Tepat 3, 6, atau 12 bulan dihitung di dalamnya. Blocked dihitung terpisah.
+- Swap, relokasi, akun yang dilanjutkan akun lain, dan data ganda tidak dihitung berhenti. Total diperiksa otomatis; kalau tidak cocok, muncul peringatan dan ringkasan di Executive overview tidak ditampilkan.
+- `tests/early_stop.test.mjs`.
+
 ## 2026-12-01 m (IDS: update tanpa reload layar)
 
 ### Fixed

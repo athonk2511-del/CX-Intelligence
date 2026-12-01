@@ -1,3 +1,4 @@
+// VERSI: LIVE19 (2026-12-01)
 // GlobalXtreme BI — SVG chart components (React function components with hover state).
 export const PALETTE = ['#F9C900', '#5B8BC7', '#2FA35A', '#B4589A', '#F0782D', '#8C8C88', '#8B7FD1', '#D4A20B'];
 export const INK = 'var(--gx-ink)';
@@ -128,14 +129,14 @@ export function makeCharts(React) {
         tip && h('line', { x1: x(tip.i), x2: x(tip.i), y1: PT, y2: H - PB, stroke: 'var(--gx-ln3)' }),
         shown.map(l => h('path', {
           key: l.key, fill: 'none', stroke: l.color, strokeWidth: 2, strokeDasharray: l.dash || null, strokeLinejoin: 'round', strokeLinecap: 'round',
-          d: data.map((d, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(d[l.key] || 0).toFixed(1)).join(' '),
+          d: data.map((d, i) => d[l.key] === null ? '' : (i && data[i - 1][l.key] !== null ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(d[l.key] || 0).toFixed(1)).join(' '),
         })),
-        shown.map(l => data.map((d, i) => h('circle', {
+        shown.map(l => data.map((d, i) => d[l.key] === null ? null : h('circle', {
           key: l.key + i, cx: x(i), cy: y(d[l.key] || 0), r: tip && tip.i === i ? 4 : 2.4, fill: '#FFFFFF', stroke: l.color, strokeWidth: 1.6,
         }))),
         data.map((d, i) => h('rect', {
           key: 'h' + i, x: x(i) - bw / 2, y: PT, width: bw, height: H - PT - PB, fill: 'transparent',
-          onMouseEnter: () => setTip({ i, x: (x(i) / W) * 100, y: 8, lines: [d.label].concat(shown.map(l => l.label + ': ' + nf(d[l.key] || 0))) }),
+          onMouseEnter: () => setTip({ i, x: (x(i) / W) * 100, y: 8, lines: [d.label].concat(shown.map(l => l.label + ': ' + (d[l.key] === null ? '—' : nf(d[l.key] || 0)))) }),
         })),
         data.map((d, i) => i % every === 0 ? h('text', { key: 'x' + i, x: x(i), y: H - 10, textAnchor: 'middle', fill: MUTED, style: { font: '500 12px ' + MONO } }, d.label) : null)),
       h(Tip, { tip }));

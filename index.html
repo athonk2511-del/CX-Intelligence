@@ -287,7 +287,7 @@ class Component extends DCLogic {
     window.addEventListener('keydown', this.onUndoKey);
     document.addEventListener('fullscreenchange', this.onFsChange);
     try {
-      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-01k'), import('./gxcharts-v2.js?v=2026-11-27a')]);
+      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-01n'), import('./gxcharts-v2.js?v=2026-12-01n')]);
       this.D = D; this.charts = C.makeCharts(React); this.PAL = C.PALETTE;
       D.setSheetUrl(this.props.sheetUrl);
       if (D.onCsvProgress) this.offCsv = D.onCsvProgress(ev => this.onCsvBatch(ev));
@@ -2382,6 +2382,7 @@ class Component extends DCLogic {
     const neg = s.detractors.slice().sort((a, b) => a.rating - b.rating).slice(0, 10);
 
     const lifeAll = bk && bk.total;
+    const erRaw = swR && !swR.error && swR.early && !swR.early.error && !swR.early.empty ? swR.early : null, er = erRaw && erRaw.ok ? erRaw : null;
     const brMap = new Map();
     (co ? co.branches : []).forEach(b => brMap.set(b.label, { label: b.label, c: b }));
     (bk ? bk.branches : []).forEach(b => { const x = brMap.get(b.label) || { label: b.label }; x.b = b; brMap.set(b.label, x); });
@@ -2438,7 +2439,8 @@ class Component extends DCLogic {
       csat: { responses: s.total, avg: Math.round(s.avg * 100) / 100, satisfiedPct: pctN(s.top2, s.total), dissatisfiedPct: pctN(s.bottom2, s.total),
         complaintsVerbatim: neg.slice(0, 6).map(c => c.rating + '/5: ' + trim(c.text)), praiseVerbatim: pos.slice(0, 3).map(c => c.rating + '/5: ' + trim(c.text, 120)) },
       retail: { active: g.active, netGrowthPct: pctN(ct.added - ct.terminated, ct.opening), trueChurnPct: pctN(ct.churn, ct.opening), churnPer100New: ct.added ? Math.round(ct.churn / ct.added * 100) : null,
-        blocked: bl.total, blockedOver3m: bl.over3, mrcOnHoldRp: Math.round(bl.mrcTotal), lifetimeMonths: lifeAll && lifeAll.lifetime ? Math.round(lifeAll.lifetime * 10) / 10 : null, collectedByCsTickets: col.total },
+        blocked: bl.total, blockedOver3m: bl.over3, mrcOnHoldRp: Math.round(bl.mrcTotal), lifetimeMonths: lifeAll && lifeAll.lifetime ? Math.round(lifeAll.lifetime * 10) / 10 : null, collectedByCsTickets: col.total,
+        ...(er ? { stoppedWithin3_6_12Months: er.cum.join('/'), stopRatePct3_6_12: er.rate.map(x => x.rate == null ? null : Math.round(x.rate * 1000) / 10).join('/') } : {}) },
       areas: areaRows.map(r => r.slice(0, 6).join(' | ')),
       packages: pkgs.map(p => p.key + ': ' + p.n + ' accts, avg MRC Rp ' + Math.round(p.avg) + ', ' + p.billing.map(b => b.key + ' ' + Math.round(b.share * 100) + '%').join('/')),
       arpuRp: done.slice(-4).map(x => x.label + ' ' + Math.round(x.arpu)),
@@ -2502,6 +2504,11 @@ class Component extends DCLogic {
         ]),
         note: 'True churn excludes account swaps, relocations and accounts already blocked before the window. Customer lifetime is the average time from start to termination for accounts terminated in the last 12 months.',
       }),
+      this.card('Early stop · within 3, 6 and 12 months', { span: 12, meta: er ? fI(er.bridge.stopped) + ' customers stopped · all time' : 'all time',
+        body: er ? this.statRow(er.h.map((m, k) => ({ label: 'Stopped ≤ ' + m + ' months', value: fI(er.cum[k]), color: '#D9483B', sub: fP(er.cum[k], er.bridge.stopped) + ' of all stopped · ' + fI(er.cum12[k]) + ' in ' + er.windowLabel }))
+          .concat(er.h.map((m, k) => ({ label: 'Stop rate ' + m + ' months', value: er.rate[k].rate == null ? dash : D.fmtPct(er.rate[k].rate), sub: fI(er.rate[k].stop) + ' of ' + fI(er.rate[k].n) + ' who started ' + er.rate[k].label })))) : wait(erRaw && !erRaw.ok ? 'The totals of this report do not add up, so it is not shown.' : swR ? 'Not available.' : 'Scanning customer records…'),
+        note: er ? this.earlyNote(er) + ' Swaps, relocations and blocked accounts are not counted as stopped. Per city, package and start month: Growth & churn.' : null,
+      }),
       this.card('By area', { span: 12, meta: areaRows.length + ' areas',
         body: areaRows.length ? this.table(['Area', 'Active', 'Net growth', 'True churn', 'Churn / 100 new', 'Blocked', 'MRC on hold', 'Lifetime'], areaRows, { minWidth: 820 }) : wait('Scanning customer records…'),
       }),
@@ -2547,7 +2554,7 @@ class Component extends DCLogic {
       complaints: q, inquiry: iq, rep30: r30, csat: s, pos, neg, collected: col,
       trends: this.state.data['trends|' + this.state.branch] || null,
       growth: g || null, cohort: ct || null, cohortWindow: co ? co.windowLabel : '', blocked: bl, swap: swR && !swR.error ? swR : null,
-      lifetime: lifeAll || null, areaRows, book: bk, packages: pkgs, grpCols, arpuSeries: arS,
+      lifetime: lifeAll || null, early: er, earlyNote: er ? this.earlyNote(er) : '', areaRows, book: bk, packages: pkgs, grpCols, arpuSeries: arS,
       churnRisk: chM && !chM.empty && chM.meta && chM.meta.scored ? chM.meta : null,
       ai: aiNow ? { at: aiNow.at, notes: aiNow.notes } : null,
     };
@@ -2566,7 +2573,7 @@ class Component extends DCLogic {
     if (!m.ready && !m.retailError && !window.confirm('Retail figures (growth, churn, products, ARPU) are still loading. Download the report now without them?')) return;
     this.setState({ pdfBusy: true, pdfMsg: null });
     try {
-      const R = await import('./gxreport.js?v=2026-11-16b');
+      const R = await import('./gxreport.js?v=2026-12-01n');
       await R.downloadOverviewPdf({ ...m, now: new Date() });
       this.setState({ pdfBusy: false });
     } catch (e) { this.setState({ pdfBusy: false, pdfMsg: 'PDF failed: ' + e.message }); }
@@ -2640,7 +2647,7 @@ class Component extends DCLogic {
       const txt = v => typeof v === 'string' ? v : this.pdfText(v);
       const cards = P.built.cards.filter(c => c && !/consultant notes/i.test(c.title || ''))
         .map(c => ({ title: txt(c.title), meta: txt(c.meta), sub: txt(c.sub), note: txt(c.note), span: c.span, section: c.section, blocks: c.pdf || this.pdfCard(c) }));
-      const D = this.D, R = await import('./gxreport.js?v=2026-11-16b');
+      const D = this.D, R = await import('./gxreport.js?v=2026-12-01n');
       await R.downloadPagePdf({ ...cfg, kicker: P.viewDef.kicker, title: P.viewDef.title, sub: P.viewDef.sub,
         period: this.periodLabel(), branch: this.branchLabel(), by: S.me ? S.me.name : '', synced: D.stats && D.stats.lastSync ? D.stats.lastSync : null, now: new Date(),
         kpis: (P.built.kpis || []).map(k => ({ label: txt(k.label), value: txt(k.value), sub: txt(k.sub) })), cards, ai: P.ai });
@@ -3141,6 +3148,50 @@ class Component extends DCLogic {
     return { kpis, cards };
   }
 
+  /* Customers who stopped within 3, 6 and 12 months of their start (gxdata.js earlyStops). */
+  earlyNote(E) {
+    const D = this.D, f = D.fmtInt, b = E.bridge, d = E.asOf, parts = [];
+    parts.push('Length = Start Date to Expiration (Grace when Expiration is empty or before the start). Exactly 3, 6 or 12 months counts as within. Data up to ' + d.getDate() + ' ' + D.MON3[d.getMonth()] + ' ' + d.getFullYear() + '.');
+    if (E.capped) parts.push(f(E.capped) + ' stopped accounts have an Expiration after that day: they are counted up to it, so their real length may be shorter.');
+    if (E.graceUsed) parts.push(f(E.graceUsed) + ' use Grace.');
+    if (b.noStart + b.noEnd + b.future) parts.push(f(b.noStart + b.noEnd + b.future) + ' terminations without usable dates are left out.');
+    if (E.conflicts) parts.push('Check the customer files: ' + f(E.conflicts) + ' CID are listed both as terminated and as running with the same start date.');
+    return parts.join(' ');
+  }
+  earlyCards(E, seg) {
+    const D = this.D, f = D.fmtInt, p = v => v == null ? '—' : D.fmtPct(v), { BarChart, MultiLine } = this.charts;
+    if (!E) return [this.card('Early stop · within 3, 6 and 12 months', { span: 12, meta: 'loading', body: React.createElement('p', { style: { margin: 0, font: "500 13px 'Inter',system-ui,sans-serif", color: 'var(--gx-mut)' } }, 'Scanning customer records…') })];
+    if (E.error || E.empty) return [this.card('Early stop · within 3, 6 and 12 months', { span: 12, body: React.createElement('p', { style: { margin: 0, font: "500 13px 'Inter',system-ui,sans-serif", color: 'var(--gx-mut)' } }, E.error ? 'Could not be worked out: ' + E.error : 'No customer records with a start date.') })];
+    const b = E.bridge, share = (x, t) => t ? D.fmtPct(x / t) : '—', col = ['#D9483B', '#F0782D', '#D4A20B', '#8A8A85'], names = ['Within 3 months', 'Over 3 to 6 months', 'Over 6 to 12 months', 'Over 12 months'];
+    const bl = E.blocked.reduce((x, y) => x + y, 0), bad = E.ok ? null : React.createElement('p', { key: 'bad', style: { margin: '0 0 12px', font: "600 13px 'Inter',system-ui,sans-serif", color: 'var(--gx-bad)' } }, 'The totals of this report do not add up. Do not use these figures; tell the dashboard admin.');
+    const part = rows => this.table(['', 'Stopped ≤ 3 months', '≤ 6 months', '≤ 12 months', 'All stopped', '≤ 12 of all stopped', 'Rate 3 months', 'Rate 6 months', 'Rate 12 months'],
+      rows.map(x => [x.label, f(x.cum[0]), f(x.cum[1]), f(x.cum[2]), f(x.total), share(x.cum[2], x.total), p(x.rate[0].rate), p(x.rate[1].rate), p(x.rate[2].rate)])
+        .concat([['Total', f(E.cum[0]), f(E.cum[1]), f(E.cum[2]), f(b.stopped), share(E.cum[2], b.stopped), p(E.rate[0].rate), p(E.rate[1].rate), p(E.rate[2].rate)]]));
+    return [
+      this.card('Early stop · customers who stopped within 3, 6 and 12 months', { span: 12, meta: f(b.stopped) + ' customers stopped · all time',
+        body: React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 18 } }, bad,
+          this.statRow(E.h.map((m, k) => ({ label: 'Stopped ≤ ' + m + ' months', value: f(E.cum[k]), color: col[k], sub: share(E.cum[k], b.stopped) + ' of all stopped · ' + f(E.cum12[k]) + ' in ' + E.windowLabel }))
+            .concat(E.h.map((m, k) => ({ label: 'Stop rate ' + m + ' months', value: p(E.rate[k].rate), sub: f(E.rate[k].stop) + ' of ' + f(E.rate[k].n) + ' who started ' + E.rate[k].label })))),
+          this.table(['Length as a customer', 'Stopped, all time', 'Share', 'Stopped ' + E.windowLabel, 'Share', 'Blocked now'],
+            names.map((t, k) => [t, f(E.all[k]), share(E.all[k], b.stopped), f(E.y12[k]), share(E.y12[k], E.total12), f(E.blocked[k])]).concat([['Total', f(b.stopped), b.stopped ? '100%' : '—', f(E.total12), E.total12 ? '100%' : '—', f(bl)]]))),
+        note: this.earlyNote(E) + ' Blocked customers are not counted as stopped: they can come back.' + (E.blkNoDate ? ' ' + f(E.blkNoDate) + ' blocked accounts have no date.' : '') }),
+      this.card('Stopped per month by length as a customer', { span: 12, meta: E.windowLabel + ' · by stop date',
+        body: React.createElement(BarChart, { data: E.byMonth, height: 250, stacked: true, keys: [{ key: 'a', label: names[0], color: col[0] }, { key: 'b', label: names[1], color: col[1] }, { key: 'c', label: names[2], color: col[2] }, { key: 'd', label: names[3], color: col[3] }] }),
+        note: 'Red: within 3 months. Orange: over 3 to 6. Yellow: over 6 to 12. Grey: longer than 12 months. The latest months still grow: an account is marked Termination some time after its Expiration.' + (E.capped ? ' ' + f(E.capped) + ' accounts with a later Expiration are in the last bar.' : '') }),
+      this.card('Early stop by start month', { span: 12, meta: 'last 24 start months that are at least 3 months old',
+        body: React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+          React.createElement(MultiLine, { height: 250, data: E.cohorts.map(c => ({ label: c.label, r3: c.rate[0] == null ? null : Math.round(c.rate[0] * 1000) / 10, r6: c.rate[1] == null ? null : Math.round(c.rate[1] * 1000) / 10, r12: c.rate[2] == null ? null : Math.round(c.rate[2] * 1000) / 10 })),
+            lines: [{ key: 'r3', label: '% stopped within 3 months', color: col[0] }, { key: 'r6', label: '% within 6 months', color: col[1] }, { key: 'r12', label: '% within 12 months', color: col[2] }] }),
+          this.table(['Start month', 'Customers', 'Stopped ≤ 3', 'Rate', 'Stopped ≤ 6', 'Rate', 'Stopped ≤ 12', 'Rate', 'Blocked ≤ 12'],
+            E.cohorts.slice().reverse().map(c => [c.label, f(c.n)].concat(E.h.flatMap((m, k) => c.stop[k] == null ? ['—', '—'] : [f(c.stop[k]), p(c.rate[k])])).concat([c.blk[2] == null ? '—' : f(c.blk[2])])), { maxHeight: 420 })),
+        note: 'Of the customers who started in a month, how many stopped within 3, 6 and 12 months. — means the month is not old enough yet. Recent months can still rise while blocked accounts are closed.' }),
+      this.card('Early stop by city', { span: 12, meta: 'rates: the 12 latest start months that are old enough', body: part(E.branches) }),
+      this.card('Early stop by package', { span: 12, meta: 'current package of the account', body: part(E.packages) }),
+      this.card('From terminations to stopped customers', { span: 12, meta: f(b.terminations) + ' termination records',
+        body: this.table(['Step', 'Accounts'], [['Termination records', f(b.terminations)], ['− Account swaps', f(b.swap)], ['− Relocations', f(b.reloc)], ['− Continued by a later account that has ended too', f(b.continued)], ['− Same record listed twice', f(b.duplicate)], ['− No start date', f(b.noStart)], ['− No usable end date', f(b.noEnd)], ['− Start after the data date', f(b.future)], ['= Customers who stopped', f(b.stopped)]]),
+        note: 'Counted per account (CID). A continuing account takes over the start date of the account before it, so moving house or changing the account does not make a customer look new. ' + (E.returned ? f(E.returned) + ' of the swaps started again at the same address more than ' + D.RELOCATION_WINDOW + ' days after the old account ended; they are not counted as stopped, as in True churn. ' : '') + 'Change of ownership (' + f(E.ownership) + '), pending and cancelled installations (' + f(E.notStarted) + ') are left out.' }),
+    ];
+  }
   growthView(g, seg = 'retail') {
     const { BarChart, RankBars, Donut, MultiLine } = this.charts;
     const D = this.D;
@@ -3215,6 +3266,7 @@ class Component extends DCLogic {
             pr(b.terminated, b.opening), pr(b.churn, b.opening)])),
         note: 'True churn = terminated − account swaps − relocations − accounts whose grace period ended before ' + co.startLabel + '. Those last accounts were already lost before the window and were only closed administratively inside it. Rates use the opening base. The sheet has no termination-reason column, so moves are traced by name or phone plus coordinates and dates, not by a "Moving" reason.',
       })] : []),
+      ...this.earlyCards(s && s.early, seg),
       ...(bl && bl.total ? [
       this.card('Blocked accounts per month', {
         span: 7, meta: 'by month blocked · last 12 months',
