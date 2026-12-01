@@ -33,6 +33,9 @@
   .gx-motion .gx-card:hover { transform: translateY(-3px); border-color: var(--gx-acc) !important; box-shadow: var(--gx-shadow); }
   .gx-nav { transition: background-color .25s, color .25s, padding-left .35s cubic-bezier(.16,1,.3,1); }
   .gx-nav:hover { background: var(--gx-sf2) !important; padding-left: 16px !important; }
+  .gx-hold { pointer-events: none; }
+  .gx-sync { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 9998; padding: 7px 16px; border-radius: 999px; background: var(--gx-sf2); border: 1px solid var(--gx-ln); color: var(--gx-ink); font: 500 12.5px 'Inter',system-ui,sans-serif; pointer-events: none; animation: gxsync .25s 1.2s both; }
+  @keyframes gxsync { from { opacity: 0; } to { opacity: 1; } }
   .gx-btn { transition: transform .2s, background-color .2s, color .2s; }
   .gx-btn:hover { transform: translateY(-1px); }
   .gx-shell, .gx-shell header, .gx-shell aside, .gx-shell main { transition: background-color .45s ease, color .45s ease, border-color .45s ease; }
@@ -182,7 +185,10 @@
         </sc-for>
       </section>
 
-      <section style="display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px;align-items:start">
+      <sc-if value="{{ idsHold }}" hint-placeholder-val="{{ false }}">
+        <div class="gx-sync" role="status">Memuat WO terbaru…</div>
+      </sc-if>
+      <section class="{{ cardsClass }}" style="display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px;align-items:start">
         <sc-for list="{{ cards }}" as="c" hint-placeholder-count="4">
           <div style="{{ c.grid }}">
             <div class="gx-rise gx-card" style="animation-delay:{{ c.delay }};display:flex;flex-direction:column;gap:14px;padding:20px 22px 22px;background:var(--gx-sf);border:1px solid var(--gx-ln);border-radius:22px">
@@ -1584,7 +1590,7 @@ class Component extends DCLogic {
   ensureDispatch() {
     if (this.DSPS || this.dspLoading) return;
     this.dspLoading = true;
-    Promise.all([import('./gxdispatch.js?v=2026-12-01l'), import('./gxmap.js?v=2026-12-01l')]).then(([X, M]) => {
+    Promise.all([import('./gxdispatch.js?v=2026-12-01m'), import('./gxmap.js?v=2026-12-01l')]).then(([X, M]) => {
       this.GM = this.GM || M;
       const mk = type => {
         const d = X.createDispatch({ React, map: M, type, palette: Component.TEAM_PAL, onChange: () => this.setState(s => ({ dspTick: s.dspTick + 1 })) });
@@ -2184,7 +2190,7 @@ class Component extends DCLogic {
       if (now - (this._woBehindLast || 0) > 60000) this._woBehindAt = now;
       this._woBehindLast = now;
       if (now - this._woBehindAt > 180000 && this.DSP) this.DSP.skewOK = true;
-      if (now - (this._woPollAt || 0) > 10000) this.woPoll();
+      if (now - (this._woPollAt || 0) > (now - this._woBehindAt < 20000 ? 2900 : 10000)) this.woPoll();
       return;
     }
     if (now - (this._idsRefreshAt || 0) < 120000) { if (this.DSP) this.DSP.skewOK = true; return; }
@@ -2201,8 +2207,11 @@ class Component extends DCLogic {
       const n = await this.D.woRefresh(m);
       if (this.state.data.map !== m) return;
       if (n === null) { this.D.clearCache(); this.setState(s => { const data = { ...s.data }; delete data.map; return { data }; }, () => this.load()); return; }
+      // Not under the hand of a dispatcher who is dragging a card.
+      if (n !== m && this.DSP && this.DSP.dragging && this.DSP.dragging()) { setTimeout(this.woPoll, 3000); return; }
       if (n !== m && this.DSPS) Object.values(this.DSPS).forEach(d => { d.skewOK = false; });
-      this.setState(s => ({ data: { ...s.data, map: n }, dspTick: s.dspTick + 1 }));
+      if (this.DSP && this.DSP.takeHeld) this.DSP.takeHeld(n.loadedAt || 0);
+      this.setState(s => ({ data: { ...s.data, map: n }, dspTick: s.dspTick + 1 }), () => { if (this.DSP && this.DSP.waitDone) this.DSP.waitDone(); });
     } catch (e) { console.warn('Live work orders:', e.message); }
     finally { this._woBusy = false; }
   };
@@ -3495,6 +3504,7 @@ class Component extends DCLogic {
       periodOptions: idx ? idx.periods.map(p => ({ key: p.key, label: p.label })) : [],
       branchOptions: idx ? idx.branches.map(b => ({ key: b.key, label: b.label })) : [],
       onPeriod: this.setPeriod, onBranch: this.setBranch, onRefresh: this.refresh,
+      ...(() => { const hold = !!(this.isDsp(S.view) && this.DSP && this.DSP.held); return { idsHold: hold, cardsClass: hold ? 'gx-cards gx-hold' : 'gx-cards' }; })(),
       busy: S.busy, error: S.error,
       ...(() => {
         const ci = D && D.csvInfo, on = !!(ci && ci.loading), p = ci && ci.pct != null ? ci.pct : 1;

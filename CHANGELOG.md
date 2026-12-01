@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-01 m (IDS: update tanpa reload layar)
+
+### Fixed
+
+- Saat layar dispatcher lain lebih dulu menerima WO baru, board dan peta tidak lagi dihapus dan dibangun ulang. Plan dari layar lain ditampilkan setelah WO-nya juga ada di layar ini, biasanya dalam beberapa detik. Posisi scroll, zoom peta, dan form yang terbuka tetap.
+- Kalau data WO belum datang dalam 20 detik, board terakhir tetap tampil (tidak bisa diklik) dengan tulisan **Memuat WO terbaru…**.
+- Break, problem, outage, nama team, teknisi, dan pindah kartu yang dilakukan selama menunggu tetap digabung ke plan terbaru.
+
+### Changed
+
+- Data baru tidak masuk selama kartu sedang digeser (paling lama 20 detik).
+
 ## 2026-12-01 l (IDS: peta per jenis WO, menu geser, info HP teknisi)
 
 ### Changed

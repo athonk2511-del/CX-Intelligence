@@ -1,4 +1,4 @@
-// VERSI: LIVE17 (2026-12-01)
+// VERSI: LIVE18 (2026-12-01)
 // GlobalXtreme BI — IDS (Intelligence Dispatch System). One instance per work-order type: WWR and WCM run as separate pages.
 // Grid first: open jobs (latest WO per CID, still open) are grouped into fixed grid cells. A busy cell (more than gridMin WO)
 // gets its own anchor team, busy cells ranked by their total job score, then as many teams as it needs. A share of the teams
@@ -956,6 +956,7 @@ class Dispatch {
     const sh = this.sh;
     if (!this.api || !sh.on || this.readOnly) return;
     if (sh.busy) { sh.dirty = true; return; }
+    if (this._heldIds && this._waitAt && Date.now() - this._waitAt < 20000) return;      // sent right after the waiting plan is in
     const cur = this.localParts(), parts = {}, base = {}, sent = {};
     new Set([...Object.keys(cur), ...Object.keys(sh.snap)]).forEach(id => {
       const l = cur[id] ?? null;
@@ -973,6 +974,47 @@ class Dispatch {
     }).catch(err => { sh.err = err.message || String(err); sh.dirty = true; sh.ops = ops.concat(sh.ops || []); })
       .finally(() => { sh.busy = false; this.onChange(); if (sh.dirty) { clearTimeout(this._pushT); this._pushT = setTimeout(() => this.shPush(), sh.err ? 8000 : 50); } });
   }
+  // A card is being dragged (at most 20 s: a drag whose card was removed never reports its end).
+  dragging() { const k = this.ui.drag || null; if (k !== this._dragK) { this._dragK = k; this._dragAt = Date.now(); } return !!k && Date.now() - this._dragAt < 20000; }
+  // Another screen planned with newer work orders than this one holds: that plan is shown once this screen has them too,
+  // instead of a board with gaps. At most 20 s.
+  waitData(ids) {
+    const x = this._ctx, J = this._Jt || this._J, host = this._host, N = x && (ids.plans || {})[x.name], O = x && this.st.plans[x.name];
+    const need = () => {
+      if (this.readOnly || !this.active || !host || !host.idsBehind || !J || !O || !N || N.date !== O.date || !Array.isArray(N.teams) || !Array.isArray(N.next) || !x.m || x.m.woSrc !== 'api' || !((N.dataAt || 0) > (this.dataAt || 0))) return false;
+      const known = new Set([...N.teams.flat(), ...N.next]), cx = k => !!(((ids.meta || {})[k] || this.st.meta[k] || {}).cx);
+      return [...known].some(k => !J.by.has(k) && !cx(k)) || J.list.some(j => !known.has(j.key) && !(N.gone || {})[j.key]);
+    };
+    if (!need()) return false;
+    if (!this._waitAt) this._waitAt = Date.now();
+    if (Date.now() - this._waitAt > 20000) return false;
+    host.idsBehind();
+    clearTimeout(this._waitT); this._waitT = setTimeout(() => this.waitDone(), 3100);
+    return true;
+  }
+  // Changes made on this screen while the plan was waiting are put on top of it: events (break, problem, outage), names and
+  // technicians, and card moves. Anything else that changed the routes is reported, as with two changes at the same moment.
+  applyHeld(ids) {
+    const sh = this.sh, name = this._ctx && this._ctx.name, id = 'plan:' + name, local = this.localParts()[id], base = sh.snap[id], S = (ids.plans || {})[name];
+    if (!S || !local || !base || local === base) return this.shApply(ids);
+    const L = JSON.parse(local), B = JSON.parse(base), J = x => JSON.stringify(x === undefined ? null : x), ops = sh.ops || [], mine = ops.filter(o => o.plan === name);
+    sh.ops = ops.filter(o => o.plan !== name); sh.snap[id] = local;
+    this.shApply(ids);
+    const P = this.st.plans[name], same = Array.isArray(P.teams) && P.teams.length === L.teams.length; let put = false;
+    ['ev', 'nm', 'tx', 'reb'].forEach(k => { if (J(L[k]) === J(B[k])) return; if (J(S[k]) === J(B[k]) && (same || k === 'reb')) { P[k] = L[k]; put = true; } else if (J(S[k]) !== J(L[k])) put = put || null; });
+    if (this._ctx && !this._ctx.P.day) this._ctx.P = P;
+    if (put) this.save();
+    if (mine.length) this.replay(mine, [id]);
+    else if (put === null || J([L.teams, L.next]) !== J([B.teams, B.next])) sh.msg = { at: Date.now(), text: (ids.by || 'Someone') + ' changed the ' + name + ' plan at the same time. Their version is shown; redo your change if it is still needed.' };
+  }
+  // Newer work orders are about to be shown: the waiting plan goes in first, so this screen does not place them itself.
+  takeHeld(at) {
+    const h = this._heldIds, N = h && this._ctx && (h.plans || {})[this._ctx.name];
+    if (!h || (N && (N.dataAt || 0) > at)) return;
+    this._heldIds = null; this._waitAt = 0; clearTimeout(this._waitT);
+    if (!this.sh.busy && (h.rev || 0) > (this.sh.rev || 0)) { this.applyHeld(h); setTimeout(() => this.shPoll(true), 0); }
+  }
+  waitDone() { if (this._waitAt) { clearTimeout(this._waitT); this.shPoll(true); } }
   shPoll(force) {
     const sh = this.sh;
     if (!this.api || sh.busy || sh.unsupported) return;
@@ -984,7 +1026,7 @@ class Dispatch {
       const first = sh.rev === null;
       sh.on = true; sh.ready = true;
       if (first) { if ((ids.rev || 0) === 0) { sh.rev = 0; sh.lastOk = Date.now(); this.shPush(); } else this.shTakeAll(ids); }
-      else if (!ids.same) this.shApply(ids);
+      else if (!ids.same) { if (this.dragging() || this.waitData(ids)) { sh.lastOk = Date.now(); this._heldIds = this._waitAt ? ids : null; return; } const w = this._waitAt; this._heldIds = null; this._waitAt = 0; if (w) this.applyHeld(ids); else this.shApply(ids); }
       else { sh.lastOk = Date.now(); sh.err = null; }
       if (!sh.busy && this.hasUnsent()) this.shPush();
     }).catch(err => { sh.err = err.message || String(err); sh.ready = true; })
@@ -3138,8 +3180,17 @@ class Dispatch {
   }
 
   /* ---------- view ---------- */
-  // ctx: { host, mapBox, full, hideF, hostBi }
+  // The board never disappears while newer work orders are fetched (2026-12-01): the last board stays as it was, not clickable
+  // (held), until the data is there. The same elements are returned, so the map, the cards and the scroll position stay.
   view(m, ctx) {
+    this.held = false;
+    this._viewKey = [ctx.hostBi, ctx.full, ctx.hideF, !!ctx.mapBox, this.ui.day || '', this.today(), this.readOnly].join('|');
+    const r = this.viewNow(m, ctx);
+    if (!this.held) { clearTimeout(this._behT); this._last = r && (r.cards || []).some(c => c && c.title === 'Dispatch board') ? { k: this._viewKey, r } : null; }
+    return r;
+  }
+  // ctx: { host, mapBox, full, hideF, hostBi }
+  viewNow(m, ctx) {
     const R = this.R, e = R.createElement, host = ctx.host, cfg = this.st.cfg;
     const bi = this.branchIdx(m, ctx.hostBi);
     this.migrateRules();
@@ -3181,6 +3232,8 @@ class Dispatch {
     this._ctx.P = P;
     if (this.behind) {
       if (host.idsBehind) host.idsBehind();
+      clearTimeout(this._behT); this._behT = setTimeout(() => this.onChange(), 3100);
+      if (this._last && this._last.k === this._viewKey) { this.held = true; return this._last.r; }
       return note('Shared plan', 'Someone updated the plan with newer work orders than this screen has loaded. Loading the latest data, then the board appears…', C.muted);
     }
     // The midday rebalance is offered, never run by itself: the dispatchers' schedule only changes when they choose.
@@ -3748,6 +3801,7 @@ class Dispatch {
     }, 1000);
   }
   arrivals(m, ctx) {
+    this.held = false;
     const R = this.R, e = R.createElement, host = ctx.host;
     const bi = this.branchIdx(m, ctx.hostBi), name = m.branches[bi];
     const note = (text, tone) => ({ kpis: [], cards: [host.card(this.type + ' arrivals board', { span: 12, body: e('p', { style: { margin: 0, font: "400 13px/1.6 'Inter',system-ui,sans-serif", color: tone || C.muted } }, text) })] });
@@ -4571,7 +4625,7 @@ class Dispatch {
     return null;
   }
   layer() {
-    const x = this._ctx; if (!x || !this._J || !x.P || !this._cells) return null;
+    const x = this._ctx; if (this.held && this._layer) return this._layer; if (!x || !this._J || !x.P || !this._cells) return null;
     const k = this.type + '|' + this.ver + '|' + this.road.ver + '|' + (x.pkey || x.name) + '|' + this._J.list.length + '|' + [...this.ui.hidden].join(',') + '|' + this.ui.hideNext + '|' + Math.floor(this.nowMin() / 5);
     if (this._layer && this._layer.key === k) return this._layer;
     const J = this._J, P = x.P, cfg = this.st.cfg;
