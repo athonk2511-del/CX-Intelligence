@@ -10,7 +10,7 @@ Alur: GX One → Apps Script (`wo.gs`, satu snapshot sekitar 1 menit untuk semua
 | --- | --- | --- |
 | `GET /work-orders` | Sumber plan IDS. Dibaca per jenis (WWR, WCM) dan status (Open, In Progress, Pending), 200 baris per halaman | Sekitar 1 menit sekali, satu pembacaan untuk semua layar |
 | `GET /work-orders/cid/:cid` | Pencarian: semua WO satu pelanggan | Saat dispatcher klik **Cek langsung di GX One** |
-| `GET /work-orders/:woNumber` | Pencarian: status satu WO | Saat dispatcher klik **Cek langsung di GX One** |
+| `GET /work-orders/:woNumber` | Anggota team dan jam check-in/check-out; pencarian satu WO | Saat WO berubah (paling banyak 15 sekali baca), dan saat dispatcher klik **Cek langsung di GX One** |
 
 ## 1. Pasang di Apps Script
 
@@ -74,7 +74,7 @@ Tombol **Cek langsung di GX One** muncul di kotak pencarian IDS (mode `compare` 
 ## Validasi tracker dengan GX One
 
 - Siapa duluan: check-in dan check-out yang lebih dulu tercatat di IDS, dari tracker atau GX One, yang dipakai berikut jamnya (mode `live`). Sumber satunya tidak mengganti, hanya mencocokkan: kartu menampilkan **sesuai** atau **belum sesuai**, setelah jeda 10 menit.
-- Check-in GX One berlaku untuk WO In Progress dengan laporan Checked In hari ini. API tidak mengirim jam check-in, jadi dipakai jam perubahan WO (`updatedAt`) kalau masuk akal, atau jam IDS pertama kali melihatnya (selisih 1 sampai 2 menit).
+- Check-in GX One berlaku untuk WO In Progress dengan laporan Checked In hari ini. Jamnya dari laporan teknisi di detail WO. Kalau detail belum terbaca, dipakai jam perubahan WO (`updatedAt`) atau jam IDS pertama kali melihatnya (selisih 1 sampai 2 menit).
 - Dispatcher yang mengembalikan status ke Not started tidak ditimpa lagi oleh check-in yang sama.
 - Yang belum sesuai terdaftar di panel **VALIDASI GX ONE**. Posisi WO di rute tidak berubah.
 - Check-out kemarin yang belum Checked Out atau Closed di GX One (mode `live`) terdaftar di panel **WO TERTAHAN** dan tidak direncanakan ulang. Hilang sendiri setelah GX One Checked Out atau Closed. Kalau ternyata tracker salah, klik **Masukkan ke IDS**.

@@ -1,4 +1,4 @@
-// VERSI: LIVE14 (2026-12-01)
+// VERSI: LIVE16 (2026-12-01)
 // GlobalXtreme BI — Google Sheets data layer.
 // Pushes aggregation into Google's Visualization Query API so the dashboard
 // stays fast as the source sheet grows to a full year of rows.
@@ -388,11 +388,11 @@ const dayOf = s => { const m = String(s || '').match(/^(\d{2})\/(\d{2})\/(\d{4})
 // Latest work order per CID from a snapshot, in the shape of loadWiredown. Cancelled ones are left out, as with the CSV.
 export function woLiveMaps(rows) {
   const out = { WWR: new Map(), WCM: new Map(), all: new Map(), fin: new Map() };
-  (rows || []).forEach(([wo, cid, st, cr, pr, ca, so, dw, brn, fin, , , , , , , , , , tech, techId]) => {
+  (rows || []).forEach(([wo, cid, st, cr, pr, ca, so, dw, brn, fin, , , , , , , , , , tech, techId, , mates]) => {
     const ty = wo.slice(0, 3), by = out[ty]; if (!by) return;
     out.all.set(wo, st);
     if (st === 'Cancelled') return;
-    const x = { state: woState(st), wo, raw: st, t: woTime(cr), n: 1, prio: pr || '', cat: ca || '', prob: so || '', pend: st === 'Pending', br: brn || '', live: true, cid, fin: +fin || 0, tech: tech || '', techId: techId || '', dow: dayOf(dw) };
+    const x = { state: woState(st), wo, raw: st, t: woTime(cr), n: 1, prio: pr || '', cat: ca || '', prob: so || '', pend: st === 'Pending', br: brn || '', live: true, cid, fin: +fin || 0, tech: tech || '', techId: techId || '', mates: mates || '', dow: dayOf(dw) };
     if (x.state === 2 && x.fin) out.fin.set(wo, x);
     const e = by.get(cid);
     if (!e) { by.set(cid, x); return; }

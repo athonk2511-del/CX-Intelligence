@@ -1,4 +1,4 @@
-// VERSI: LIVE15 (2026-12-01)
+// VERSI: LIVE16 (2026-12-01)
 // GlobalXtreme BI — IDS (Intelligence Dispatch System). One instance per work-order type: WWR and WCM run as separate pages.
 // Grid first: open jobs (latest WO per CID, still open) are grouped into fixed grid cells. A busy cell (more than gridMin WO)
 // gets its own anchor team, busy cells ranked by their total job score, then as many teams as it needs. A share of the teams
@@ -1032,7 +1032,7 @@ class Dispatch {
       if (cat === OTHER) skipped.unknown++;
       const j = { key: String(w.wo || (this.type + '-' + m.cid[i])), i, type: this.type, wo: w.wo || '—', cid: String(m.cid[i]), uid: m.uid[i] || '', name: m.name[i] || '', area: m.area ? m.area[i] || '' : '',
         lat: m.lat[i], lng: m.lng[i], t: w.t || 0, raw: w.raw || '', prog: state === 1, cat, prob: w.prob || w.cat || '', prio: w.prio || '', noPrio: !tier, tier: tier || 'Normal',
-        pend, forced: !!fz, tech: w.tech || '', techId: w.techId || '', dow: w.dow || '' };
+        pend, forced: !!fz, tech: w.tech || '', techId: w.techId || '', mates: w.mates || '', dow: w.dow || '' };
       const c = this.M.cellOf(j.lat, j.lng, cfg.gridKm * 1000);
       j.cell = { c: c[0], r: c[1], key: c[0] + ',' + c[1] };
       if ((this.st.meta[j.key] || {}).cx) { cx.push(j); continue; }
@@ -1058,7 +1058,7 @@ class Dispatch {
         const w = m.woFin.get(k), i = ix.get(String(w.cid)); if (i == null || in_.has(k) || (this.st.meta[k] || {}).cx) return;
         const tier = tierOf(w.prio), c = this.M.cellOf(m.lat[i], m.lng[i], cfg.gridKm * 1000);
         list.push({ key: k, i, type: this.type, wo: w.wo, cid: String(m.cid[i]), uid: m.uid[i] || '', name: m.name[i] || '', area: m.area ? m.area[i] || '' : '', lat: m.lat[i], lng: m.lng[i], t: w.t || 0, raw: w.raw || '',
-          prog: false, cat: this.catOf(w.cat, w.prob), prob: w.prob || w.cat || '', prio: w.prio || '', noPrio: !tier, tier: tier || 'Normal', pend: false, forced: false, fin: w.fin, tech: w.tech || '', techId: w.techId || '', cell: { c: c[0], r: c[1], key: c[0] + ',' + c[1] } });
+          prog: false, cat: this.catOf(w.cat, w.prob), prob: w.prob || w.cat || '', prio: w.prio || '', noPrio: !tier, tier: tier || 'Normal', pend: false, forced: false, fin: w.fin, tech: w.tech || '', techId: w.techId || '', mates: w.mates || '', cell: { c: c[0], r: c[1], key: c[0] + ',' + c[1] } });
       });
     }
     const v = { list, by: new Map(list.map(j => [j.key, j])), skipped, cx, cxBy: new Map(cx.map(j => [j.key, j])) };
@@ -1229,11 +1229,11 @@ class Dispatch {
   autoLink(P, J) {
     if (this.readOnly || !this.isLive() || !P || !Array.isArray(P.tx) || P.date < this.today()) return;
     if (P.day && (!this.active || this.behind)) return;
-    const tx = i => P.tx[i] || {}, nm = i => String((P.nm || [])[i] || '').trim(), idOf = j => j.techId ? '#' + j.techId.toLowerCase() : techKey(j.tech), linkId = x => { const l = linkOf(x); return l.id ? '#' + l.id : techKey(l.name); };
+    const tx = i => P.tx[i] || {}, nm = i => String((P.nm || [])[i] || '').trim(), idOf = j => j.techId ? '#' + j.techId.toLowerCase() : techKey(j.tech), linkId = x => { const l = linkOf(String(x).split(',')[0]); return l.id ? '#' + l.id : techKey(l.name); };
     const hand = i => !!tx(i).off || (!!tx(i).gx && !tx(i).auto), cnt = P.teams.map(() => new Map()), who = new Map();
     P.teams.forEach((ids, i) => ids.forEach((k, pos) => {
       const j = J.by.get(k); if (!this.techFor(P, j)) return;
-      const id = idOf(j), c = cnt[i].get(id) || { n: 0, open: 0, pos }; c.n++; if (!j.fin && this.coOf(j) == null) c.open++; cnt[i].set(id, c); who.set(id, j);
+      const id = idOf(j), c = cnt[i].get(id) || { n: 0, open: 0, pos }; c.n++; (c.mates || (c.mates = [])).push(j.mates || ''); if (!j.fin && this.coOf(j) == null) c.open++; cnt[i].set(id, c); who.set(id, j);
     }));
     const taken = new Set(), set = {}, live = i => P.date === this.today() && P.teams[i].some(k => { const j = J.by.get(k); return j && this.ciOf(j) != null; });
     P.teams.forEach((t, i) => { if (hand(i)) String(tx(i).gx || '').split(',').forEach(x => { if (x.trim()) taken.add(linkId(x)); }); });
@@ -1250,17 +1250,27 @@ class Dispatch {
     P.teams.forEach((t, i) => { if (!hand(i) && !set[i]) cnt[i].forEach((c, id) => all.push({ i, id, ...c })); });
     all.sort((a, b) => b.n - a.n || a.pos - b.pos || a.i - b.i);
     all.forEach(x => { if (set[x.i] || taken.has(x.id)) return; set[x.i] = x.id; taken.add(x.id); });
+    // Partners: the other members GX One lists on at least half of that technician's WO in the team.
+    const members = i => {
+      const c = cnt[i].get(set[i]), L = ((c && c.mates) || []).filter(Boolean).map(x => x === '-' ? '' : x), n = new Map(), out = [];
+      L.forEach(x => x.split(',').forEach(y => { const v = y.trim(); if (v) n.set(v, (n.get(v) || 0) + 1); }));
+      n.forEach((q, v) => { const id = linkId(v); if (q * 2 >= L.length && !taken.has(id) && out.length < 3) { taken.add(id); out.push(v); } });
+      return out;
+    };
     const msg = [];
     P.teams.forEach((t, i) => {
       const id = set[i], cur = tx(i).gx ? linkId(tx(i).gx) : '';
-      if (hand(i) || (id || '') === cur) return;
+      if (hand(i)) return;
+      const j0 = id && who.get(id), known = id && (cnt[i].get(id) || { mates: [] }).mates.some(Boolean), list = j0 ? [j0.tech.replace(/[,|]/g, ' ').trim() + (j0.techId ? '|' + j0.techId : '')].concat(members(i)) : [];
+      // Same technician: only rewritten when the members are known and differ.
+      if ((id || '') === cur && (!id || !j0 || !known || list.join(', ') === String(tx(i).gx || ''))) return;
       const was = this.as(P, J, () => this.tn(i)), mine = !nm(i) || nm(i) === String(tx(i).gxn || '');
       if (!id) { if (tx(i).auto) { this.putTx(P, i, { gx: '', gxn: '', auto: 0 }); if (mine) this.putNm(P, i, ''); msg.push(was + ': teknisi dilepas'); } return; }
       const j = who.get(id); if (!j) return;
-      const name = this.shortName(j.tech);
-      this.putTx(P, i, { gx: j.tech.replace(/[,|]/g, ' ') + (j.techId ? '|' + j.techId : ''), gxd: P.date, auto: 1, at: Date.now(), ...(mine ? { gxn: name } : {}) });
+      const ns = list.map(x => linkOf(x).name), two = ns.map(x => this.shortName(x)).join(' & '), name = (two.length <= 40 ? two : ns.map(x => x.split(/\s+/)[0]).join(' & ')).slice(0, 40);
+      this.putTx(P, i, { gx: list.join(', '), gxd: P.date, auto: 1, at: Date.now(), ...(mine ? { gxn: name } : {}) });
       if (mine) this.putNm(P, i, name);
-      msg.push(was + (mine && was !== name ? ' → ' + name : ' (' + j.tech + ')'));
+      msg.push(was + (mine && was !== name ? ' → ' + name : ' (' + ns.join(', ') + ')'));
     });
     if (!msg.length) return;
     this._npEdit = 0;      // automatic: a simultaneous change by another screen is merged silently

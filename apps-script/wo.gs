@@ -1,4 +1,4 @@
-/* VERSI: LIVE15 (2026-12-01) */
+/* VERSI: LIVE16 (2026-12-01) */
 /* CX Intelligence — live work orders from GX One for the IDS.
  *
  * Add this file to the proxy project (Apps Script editor → + → Script, name it "wo"). See WO_LIVE_SETUP.md.
@@ -22,6 +22,7 @@ const GX_WO_LIMIT = 200;           // rows per page
 const GX_WO_TYPES = ['WWR', 'WCM'];
 // GX One status ids (checked 2026-11-30). The list holds every work order since the start, so only these are asked for.
 const GX_WO_OPEN = { 1: 'Open', 2: 'In Progress', 3: 'Pending' };
+const GX_WO_DETAIL = 15;           // work orders whose detail (team members, real check-in and check-out time) is asked per read
 const GX_WO_CONFIRM = 25;          // work orders that left the list, confirmed one by one per read
 const GX_WO_MAX_PAGES = 40;
 const GX_WO_BUDGET = 150000;       // ms for one full read
@@ -213,6 +214,73 @@ function gxWoReadOpen_(get, map, budget, since) {
 // GX One has no check-in or check-out time, only the time of the last change. For a change seen between two reads that time is
 // used when it lies in between; otherwise the moment it was seen. Without an earlier read: the time of the last change.
 function gxWoWhen_(upd, now, oldAt) { return !upd || (oldAt && upd < oldAt - 120000) ? now : Math.min(now, upd); }
+/* Detail of one work order (seen 2026-12-01): technicians[] { employeeId, fullName, active, primary } and
+ * reports[].properties.checkIn / checkOut { date, time }. { ci, co: ms or 0, mates: "Name|employee id, ...", tech, techId }. */
+function gxWoClock_(p) {
+  if (!p || typeof p !== 'object') return 0;
+  const d = String(p.date || '').trim(), t = String(p.time || '').trim();
+  const day = function (x) { const a = x.match(/^(\d{4})-(\d{2})-(\d{2})/), b = x.match(/^(\d{2})[\/-](\d{2})[\/-](\d{4})/); return a ? a[0] : b ? b[3] + '-' + b[2] + '-' + b[1] : ''; };
+  if (/T\d{2}:\d{2}.*(Z|[+-]\d{2}:?\d{2})$/.test(t)) return Date.parse(t) || 0;       // a full moment with its zone
+  const c = t.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/), dd = day(t) || day(d);
+  if (!c || !dd) return 0;
+  return Date.parse(dd + 'T' + ('0' + c[1]).slice(-2) + ':' + c[2] + ':' + (c[3] || '00') + '+08:00') || 0;   // clock times are WITA
+}
+function gxWoLast_(o) {
+  const l = Array.isArray(o.reports) ? o.reports.filter(function (x) { return x && typeof x === 'object'; }) : [];
+  let best = null, bt = -Infinity;
+  l.forEach(function (x) { const t = gxWoMs_(String(x.createdAt || '')); const v = isFinite(t) ? t : -1; if (!best || v > bt) { best = x; bt = v; } });
+  return best;
+}
+function gxWoDetail_(o) {
+  const r = gxWoLast_(o), pr = (r && r.properties) || {}, key = function (re) { const k = Object.keys(pr).filter(function (x) { return re.test(x); })[0]; return k ? gxWoClock_(pr[k]) : 0; };
+  const list = (Array.isArray(o.technicians) ? o.technicians : []).filter(function (t) { return t && t.active !== false && String(t.fullName || '').trim(); });
+  const cap = list.filter(function (t) { return t.primary === true; })[0] || list[0] || null, clean = function (x) { return String(x || '').replace(/[,|]/g, ' ').replace(/\s+/g, ' ').trim(); };
+  return { ci: key(/^check[ _-]?(ed)?[ _-]?in$/i), co: key(/^check[ _-]?(ed)?[ _-]?out$/i), tech: cap ? clean(cap.fullName) : '', techId: cap ? clean(cap.employeeId) : '',
+    mates: list.filter(function (t) { return t !== cap; }).map(function (t) { return clean(t.fullName) + (t.employeeId ? '|' + clean(t.employeeId) : ''); }).slice(0, 4).join(', ') };
+}
+// The detail answer has reports[] and technicians[] where the list has report and technician.
+function gxWoFlat_(o) {
+  if (!o || typeof o !== 'object' || (!Array.isArray(o.reports) && !Array.isArray(o.technicians))) return o;
+  const x = Object.assign({}, o), d = gxWoDetail_(o);
+  if (!x.report) x.report = gxWoLast_(o) || undefined;
+  if (!x.technician && d.tech) x.technician = { fullName: d.tech, employeeId: d.techId };
+  x._d = d;
+  return x;
+}
+function gxWoExact_(r, d, t) {
+  if (!d) return;
+  if ((gxWoIn_(r) || gxWoDone_(r[2])) && d.ci > 0) r[21] = Math.min(t, d.ci);
+  if ((r[2] === 'Checked Out' || r[2] === 'Closed') && d.co > 0) r[9] = Math.min(t, d.co);
+  r[22] = d.mates || '-';      // '-': read, nobody else in the team
+}
+// Details are asked again only when something of the work order changed (r[23]). many(numbers) answers one body per number, null
+// when that one could not be read. Those just checked in or out come first, so their first recorded time is the real one.
+function gxWoDetails_(old, rows, many, t) {
+  const was = {}; (old || []).forEach(function (r) { was[r[0]] = r; });
+  const dayOf = function (n) { const d = new Date(t + 28800000 + n * 86400000).toISOString().slice(0, 10).split('-'); return [d.join('-'), d[2] + '/' + d[1] + '/' + d[0]]; }, near = dayOf(0).concat(dayOf(1));
+  const todo = [];
+  rows.forEach(function (r) {
+    const w = was[r[0]], upd = r[24] || 0; r.length = Math.min(r.length, 24);
+    while (r.length < 24) r.push('');
+    if (r.x) { gxWoExact_(r, r.x, t); }
+    else if (w && w !== r) { if (String(w[20] || w[19] || '') === String(r[20] || r[19] || '')) r[22] = w[22] || ''; r[23] = w[23] || ''; }
+    const live = gxWoIn_(r) || r[2] === 'Checked Out', sig = [r[2], r[10], r[20] || r[19], upd].join('|');
+    if (w === r || r[2] === 'Closed' || r[2] === 'Cancelled' || r[2] === 'Pending' || (!live && !r[19]) || r[23] === sig) return;
+    if (r.x) { r[23] = sig; return; }
+    todo.push({ r: r, sig: sig, p: (live && (!w || w[10] !== r[10] || w[2] !== r[2]) ? 4 : 0) + (live ? 1 : 0) + (near.indexOf(String(r[7]).slice(0, 10)) >= 0 ? 2 : 0), u: upd });
+  });
+  todo.sort(function (a, b) { return b.p - a.p || b.u - a.u; });
+  const ask = todo.slice(0, GX_WO_DETAIL);
+  if (!ask.length) return 0;
+  let got; try { got = many(ask.map(function (x) { return x.r[0]; })); } catch (e) { return 0; }      // the list is used without details
+  ask.forEach(function (x, i) {
+    const b = got[i]; if (!b) return;
+    const o = gxWoRaw_(b, x.r[0]); x.r[23] = x.sig;
+    if (o && (Array.isArray(o.reports) || Array.isArray(o.technicians))) gxWoExact_(x.r, gxWoDetail_(o), t);
+  });
+  return ask.length;
+}
+function gxWoRaw_(b, no) { const l = gxWoOnes_(b, {}); return l.filter(function (o) { return gxWoPick_(o, 'wo', {}).toUpperCase() === no; })[0] || null; }
 function gxWoIn_(r) { return r[2] === 'In Progress' && /^checked[ _-]?in$/i.test(r[10] || ''); }
 function gxWoConfirm_(old, rows, one, since, at, oldAt) {
   const now = {}, was = {}, out = rows.slice(), n = { kept: 0, left: 0 }, t = at || Date.now(), day = Math.floor((t + 28800000) / 86400000) * 86400000 - 28800000;
@@ -226,7 +294,7 @@ function gxWoConfirm_(old, rows, one, since, at, oldAt) {
   // Check-in time, kept from the moment it was first seen until after the check-out.
   const came = function (r) {
     const w = was[r[0]];
-    if (gxWoIn_(r)) r[21] = w && gxWoIn_(w) && w[21] ? w[21] : gxWoWhen_(r[21], t, w && !gxWoIn_(w) && oldAt);
+    if (gxWoIn_(r)) r[21] = !w ? 0 : gxWoIn_(w) ? w[21] || 0 : gxWoWhen_(r[21], t, oldAt);      // not seen happening: the detail tells
     else r[21] = gxWoDone_(r[2]) && w && w[21] ? w[21] : 0;
   };
   rows.forEach(function (r) { now[r[0]] = true; done(r); came(r); });
@@ -249,11 +317,13 @@ function gxWoTech_(o, map) { return /^(cancel|reschedul)/i.test(gxWoPick_(o, 're
 function gxWoDone_(st) { return st === 'Closed' || st === 'Cancelled' || st === 'Checked Out'; }
 // Work orders the IDS uses: [wo, cid, status, created, priority, category, solution, date of work, branch, finished at
 // (ms, 0 when not finished), latest report status, latitude, longitude,
-// user id, customer name, area, product, variant, account status, technician, technician's employee id, checked in at (ms, 0 when not)]. The customer columns are what the IDS showed
+// user id, customer name, area, product, variant, account status, technician, technician's employee id, checked in at (ms, 0 when not),
+// other team members, mark of the detail read, changed at (only until the details are read)]. The customer columns are what the IDS showed
 // from the customer file before; the technician is the one assigned in GX One. Phone, address and notes never leave the proxy.
 function gxWoNormalize_(raw, map) {
   const rows = [], bad = { status: {}, cid: 0, created: 0, wo: 0, prio: {}, noPrio: 0, noCat: 0, xy: 0, acct: {} }, n = { WWR: 0, WCM: 0 };
   raw.forEach(function (o) {
+    o = gxWoFlat_(o);
     const wo = gxWoPick_(o, 'wo', map).toUpperCase(), ty = wo.slice(0, 3);
     if (!/^[A-Z]{3}-/.test(wo)) { bad.wo++; return; }
     if (ty !== 'WWR' && ty !== 'WCM') return;
@@ -273,8 +343,10 @@ function gxWoNormalize_(raw, map) {
       if (!pr) bad.noPrio++; else if (!/vip|high|low|normal|medium|standard/i.test(pr)) bad.prio[pr] = (bad.prio[pr] || 0) + 1;
       if (!ca && !so) bad.noCat++;
     }
-    rows.push([wo, cid, st, cr, pr, ca, so, gxWoPick_(o, 'dow', map), gxWoPick_(o, 'branch', map), open ? 0 : gxWoMs_(gxWoPick_(o, 'updated', map)) || 0, gxWoPick_(o, 'report', map),
-      xy ? xy[0] : null, xy ? xy[1] : null, gxWoPick_(o, 'uid', map), gxWoPick_(o, 'name', map), gxWoPick_(o, 'area', map), gxWoPick_(o, 'product', map), gxWoPick_(o, 'variant', map), acct, gxWoTech_(o, map), gxWoTech_(o, map) ? gxWoPick_(o, 'techId', map) : '', st === 'In Progress' && /^checked[ _-]?in$/i.test(gxWoPick_(o, 'report', map)) ? gxWoMs_(gxWoPick_(o, 'updated', map)) || 0 : 0]);
+    const upd = gxWoMs_(gxWoPick_(o, 'updated', map)) || 0, row = [wo, cid, st, cr, pr, ca, so, gxWoPick_(o, 'dow', map), gxWoPick_(o, 'branch', map), open ? 0 : upd, gxWoPick_(o, 'report', map),
+      xy ? xy[0] : null, xy ? xy[1] : null, gxWoPick_(o, 'uid', map), gxWoPick_(o, 'name', map), gxWoPick_(o, 'area', map), gxWoPick_(o, 'product', map), gxWoPick_(o, 'variant', map), acct, gxWoTech_(o, map), gxWoTech_(o, map) ? gxWoPick_(o, 'techId', map) : '', st === 'In Progress' && /^checked[ _-]?in$/i.test(gxWoPick_(o, 'report', map)) ? upd : 0, '', '', upd];
+    if (o._d) row.x = o._d;
+    rows.push(row);
   });
   rows.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
   const issues = [], open = n.WWR + n.WCM;
@@ -300,19 +372,20 @@ function gxWoDrop_(old, n) {
   return t.map(function (k) { return k + ' fell from ' + old[k] + ' to ' + n[k] + ' open'; }).join(', ');
 }
 
-// Run by hand: does GX One answer every technician of a work order with more than one? Logs field names and counts only.
+// Run by hand: what the details of a few work orders give. Logs counts and the form of the times only, no names.
 function gxWoTeamTest() {
-  const L = [], map = gxWoMap_(), list = gxWoRows_(gxWoFetch_('WWR', '2', 1)) || [], many = list.filter(function (o) { return +o.totalTechnician > 1; });
-  const shape = function (o, pre, d) { Object.keys(o || {}).forEach(function (k) {
-    const v = o[k], p = pre + k;
-    if (/techn|team|crew|member|helper|partner|assign|schedule|report/i.test(p)) L.push('  ' + p + ': ' + (v === null ? 'null' : Array.isArray(v) ? 'list(' + v.length + ')' : typeof v === 'string' && /\d{2}:\d{2}/.test(v) ? 'date text' : typeof v));
-    const x = Array.isArray(v) ? v[0] : v;
-    if (x && typeof x === 'object' && d < 5) shape(x, p + (Array.isArray(v) ? '[].' : '.'), d + 1);
-  }); };
-  L.push('WWR In Progress, page 1: ' + list.length + ' rows, ' + many.length + ' with more than one technician', 'In the list:');
-  if (many[0] || list[0]) shape(many[0] || list[0], '', 0);
-  const no = gxWoPick_(many[0] || list[0] || {}, 'wo', map);
-  if (no) { try { L.push('One work order:'); const b = gxWoCall_('/' + no, '', true); shape((b && (b.result || b.data)) || {}, '', 0); } catch (e) { L.push('  ' + String(e.message || e).slice(0, 120)); } }
+  const L = [], map = gxWoMap_(), list = gxWoRows_(gxWoFetch_('WWR', '2', 1)) || [], rep = function (o) { return gxWoPick_(o, 'report', map); };
+  const pick = list.filter(function (o) { return /^checked[ _-]?out$/i.test(rep(o)); }).slice(0, 5).concat(list.filter(function (o) { return /^checked[ _-]?in$/i.test(rep(o)); }).slice(0, 5));
+  const got = gxWoMany_(pick.map(function (o) { return gxWoPick_(o, 'wo', map).toUpperCase(); })), mask = function (v) { return String(v == null ? 'null' : v).replace(/[0-9]/g, '9').replace(/[A-Za-z]+/g, 'a').slice(0, 30); };
+  let n = 0, ci = 0, co = 0, out = 0, mates = 0; const forms = {}, keys = {};
+  got.forEach(function (b, i) {
+    const o = b && gxWoRaw_(b, gxWoPick_(pick[i], 'wo', map).toUpperCase()); if (!o) return;
+    n++; const d = gxWoDetail_(o), r = gxWoLast_(o), p = (r && r.properties) || {}, isOut = /^checked[ _-]?out$/i.test(rep(pick[i]));
+    if (d.ci) ci++; if (isOut) out++; if (d.co) co++; if (d.mates) mates++;
+    Object.keys(p).forEach(function (k) { keys[k] = true; if (/^check/i.test(k) && p[k]) forms[k + ': ' + mask(p[k].date) + ' / ' + mask(p[k].time)] = true; });
+  });
+  L.push('Details read: ' + n + ' of ' + pick.length, 'Check-in time: ' + ci + ' of ' + n, 'Check-out time: ' + co + ' of ' + out + ' checked out', 'With a partner: ' + mates, 'Report parts: ' + Object.keys(keys).join(', '));
+  Object.keys(forms).forEach(function (f) { L.push('  ' + f); });
   Logger.log(L.join('\n'));
 }
 
@@ -339,6 +412,12 @@ function gxWoCall_(path, query, none) {
   if (code !== 200 || !b) throw new Error('GX One answered HTTP ' + code + (b ? '' : ' without JSON') + '.');
   if (st >= 400) throw new Error('GX One answered status ' + st + '.');
   return b;
+}
+
+// Several work orders at once; null for one that was not answered.
+function gxWoMany_(nos) {
+  return UrlFetchApp.fetchAll(nos.map(function (no) { return { url: GX_WO_URL + '/' + encodeURIComponent(no), method: 'get', headers: { Authorization: gxWoProp_('GX_WO_TOKEN'), Accept: 'application/json' }, muteHttpExceptions: true, followRedirects: false }; }))
+    .map(function (r) { if (r.getResponseCode() !== 200) return null; try { return JSON.parse(r.getContentText()); } catch (e) { return null; } });
 }
 
 /* ---------- one customer or one work order, when a dispatcher searches ----------
@@ -417,6 +496,7 @@ function gxWoRefresh_(old) {
   const fell = gxWoDrop_(last && last.n, nz.n);
   if (fell && (last.low || 0) < 2) { last.low = (last.low || 0) + 1; P.setProperty('GX_WO_LAST', JSON.stringify(last)); throw new Error('Suspicious list, not used yet: ' + fell + ' (read ' + last.low + ' of 3).'); }
   const fix = gxWoConfirm_(old && old.rows, nz.rows, gxWoOneRow_(map), since, at, old && old.at);
+  gxWoDetails_(old && old.rows, fix.rows, gxWoMany_, at);
   if (!last || last.low || last.n.WWR !== nz.n.WWR || last.n.WCM !== nz.n.WCM) P.setProperty('GX_WO_LAST', JSON.stringify({ n: nz.n }));
   const h = { at: at, since: since, hash: gxWoHash_(JSON.stringify(fix.rows)), counts: nz.n, pages: all.pages };
   gxWoSave_(h, fix.rows);

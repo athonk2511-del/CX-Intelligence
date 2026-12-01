@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-01 k (IDS: partner team dan jam asli GX One)
+
+### Added
+
+- **Partner terisi otomatis** dari daftar anggota team di detail WO GX One, berikut tracker-nya.
+- **Jam check-in dan check-out GX One** diambil dari laporan teknisi di detail WO. Kalau detailnya belum terbaca, dipakai cara sebelumnya.
+- Detail dibaca hanya kalau WO berubah, paling banyak 15 WO sekali baca; yang baru check-in atau check-out didahulukan.
+
+### Changed
+
+- Check-in yang sudah ada saat proxy baru mulai membaca tidak lagi dikira baru hari ini; jamnya menunggu detail WO.
+
 ## 2026-12-01 j (IDS: nama team dan tracker mengikuti GX One)
 
 ### Added
