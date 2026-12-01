@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-01 o (Early stop: tanpa Expiration)
+
+### Changed
+
+- **Early stop** sekarang: pelanggan yang start date-nya kurang dari 3, 6, atau 12 bulan sebelum tanggal data, dan statusnya sekarang Termination atau Blocked. Expiration dan Grace tidak dipakai untuk umur, karena letaknya setelah akhir kontrak.
+- **Change ownership, relokasi, dan swap ditandai dan tidak dihitung**, dengan daftar akunnya. Akun yang melanjutkan memakai start date lama, jadi tidak dianggap pelanggan baru.
+- Daftar akun yang berhenti ikut ditampilkan di Growth & churn.
+
+### Removed
+
+- Rumus dan tabel Early stop dari versi n (berdasarkan Expiration).
+
 ## 2026-12-01 n (Growth & churn: pelanggan yang berhenti dalam 3, 6, dan 12 bulan)
 
 ### Added

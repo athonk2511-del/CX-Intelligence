@@ -1,4 +1,4 @@
-// VERSI: LIVE19 (2026-12-01)
+// VERSI: LIVE20 (2026-12-01)
 // gxreport.js — Executive overview as a downloadable PDF (A4 portrait, vector text, IBM Plex fonts).
 // The page passes a plain snapshot of the figures it already shows (see overview() in index.html);
 // this module only lays them out. Nothing here queries data.
@@ -531,12 +531,9 @@ export function buildOverviewPdf(m, libs) {
   ], 4)));
   note('True churn excludes account swaps, relocations and accounts already blocked before the window. Customer lifetime is the average time from start to termination for accounts terminated in the last 12 months.');
   if (m.early) {
-    const E = m.early;
     gap(2);
-    one(titled('Early stop: customers who stopped within 3, 6 and 12 months', fI(E.bridge.stopped) + ' customers stopped, all time', tiles(
-      E.h.map((h, k) => ({ label: 'Stopped within ' + h + ' months', value: fI(E.cum[k]), sub: sh(E.cum[k], E.bridge.stopped) + ' of all stopped · ' + fI(E.cum12[k]) + ' in ' + E.windowLabel, color: C.bad }))
-        .concat(E.h.map((h, k) => ({ label: 'Stop rate ' + h + ' months', value: E.rate[k].rate == null ? '—' : fP(E.rate[k].rate), sub: fI(E.rate[k].stop) + ' of ' + fI(E.rate[k].n) + ' who started ' + E.rate[k].label, color: C.orange }))), 3)));
-    note(m.earlyNote + ' Swaps, relocations and blocked accounts are not counted as stopped.');
+    one(titled('Early stop: terminated or blocked within 3, 6 and 12 months', m.earlyMeta || '', tiles(m.early.map(t => ({ label: t.label, value: t.value, sub: t.sub, color: C.bad })), 3)));
+    note(m.earlyNote);
   }
   if (m.churnRisk) { gap(1); one((x, y, w, d) => {
     const t = 'Churn risk (XGBoost): ' + fI(m.churnRisk.high_tier) + ' high-risk accounts · expected ' + fI(m.churnRisk.expected_true_churn) + ' true churn in the next 60 days.';
