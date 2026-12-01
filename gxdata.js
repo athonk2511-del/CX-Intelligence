@@ -1,4 +1,4 @@
-// VERSI: LIVE10 (2026-12-01)
+// VERSI: LIVE13 (2026-12-01)
 // GlobalXtreme BI — Google Sheets data layer.
 // Pushes aggregation into Google's Visualization Query API so the dashboard
 // stays fast as the source sheet grows to a full year of rows.
@@ -383,6 +383,8 @@ export function woTime(s) {
 }
 // Checked Out: the technician has finished, GX One has not closed it yet. Finished for the IDS (2026-11-30).
 const woState = st => st === 'Closed' || st === 'Checked Out' ? 2 : st === 'Open' ? 0 : 1;
+// Date of work ('02/12/2026' or '2026-12-02') as yyyy-mm-dd, '' when there is none.
+const dayOf = s => { const m = String(s || '').match(/^(\d{2})\/(\d{2})\/(\d{4})/); if (m) return m[3] + '-' + m[2] + '-' + m[1]; const i = String(s || '').match(/^\d{4}-\d{2}-\d{2}/); return i ? i[0] : ''; };
 // Latest work order per CID from a snapshot, in the shape of loadWiredown. Cancelled ones are left out, as with the CSV.
 export function woLiveMaps(rows) {
   const out = { WWR: new Map(), WCM: new Map(), all: new Map(), fin: new Map() };
@@ -390,7 +392,7 @@ export function woLiveMaps(rows) {
     const ty = wo.slice(0, 3), by = out[ty]; if (!by) return;
     out.all.set(wo, st);
     if (st === 'Cancelled') return;
-    const x = { state: woState(st), wo, raw: st, t: woTime(cr), n: 1, prio: pr || '', cat: ca || '', prob: so || '', pend: st === 'Pending', br: brn || '', live: true, cid, fin: +fin || 0, tech: tech || '', techId: techId || '' };
+    const x = { state: woState(st), wo, raw: st, t: woTime(cr), n: 1, prio: pr || '', cat: ca || '', prob: so || '', pend: st === 'Pending', br: brn || '', live: true, cid, fin: +fin || 0, tech: tech || '', techId: techId || '', dow: dayOf(dw) };
     if (x.state === 2 && x.fin) out.fin.set(wo, x);
     const e = by.get(cid);
     if (!e) { by.set(cid, x); return; }
@@ -1900,6 +1902,21 @@ export async function idsPost(body) {
   return out;
 }
 
+// Daily history of the plans (apps-script/history.gs). get: { snap, at, by } of one day or { days } of a month.
+export async function idsHistGet(type, branch, q) {
+  const k = readKey(); if (!useProxy() || !k) return { days: [], snap: null };
+  const res = await fetch(`${PROXY_URL}?action=idshist&type=${encodeURIComponent(type)}&branch=${encodeURIComponent(branch)}&${q.month ? 'month=' + encodeURIComponent(q.month) : 'date=' + encodeURIComponent(q.date)}&key=${encodeURIComponent(k)}`);
+  let j = null; try { j = JSON.parse(await res.text()); } catch (e) {}
+  if (!j || !j.hist) throw new Error(j && j.error ? String(j.error) : 'the proxy has no history yet (add history.gs and deploy a new version)');
+  return j.hist;
+}
+export async function idsHistPost(body) {
+  const k = readKey(); if (!useProxy() || !k) return null;
+  const res = await fetch(PROXY_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'idshist', key: k, src: woL.mode || 'off', ...body }) });
+  let j = null; try { j = JSON.parse(await res.text()); } catch (e) {}
+  if (!j || j.error) throw new Error((j && j.error) || 'history not saved');
+  return j.hist;
+}
 // ETA snapshot of today's plan for the DotAI ETA API (roles.gs, action 'eta'). An older proxy answers an error: ignored.
 export async function etaPost(body) {
   const k = readKey(); if (!k || !useProxy()) return null;

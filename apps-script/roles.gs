@@ -1,4 +1,4 @@
-/* VERSI: LIVE12 (2026-12-01) */
+/* VERSI: LIVE13 (2026-12-01) */
 /* CX Intelligence — users and roles for the Apps Script proxy.
  *
  * Add this file to the proxy project (Apps Script editor → + → Script, name it "roles").
@@ -106,6 +106,7 @@ function doGet(e) {
   if (p.action === 'gxtrack') return typeof gxTrkGet_ === 'function' ? gxTrkGet_(user, p) : gxJson_({ gxtrack: { on: false } });
   // Live work orders from GX One (wo.gs). Without that file the dashboard keeps reading the CSV files.
   if (p.action === 'wo') return typeof gxWoGet_ === 'function' ? gxWoGet_(user, p) : gxJson_({ wo: { mode: 'off' } });
+  if (p.action === 'idshist') return typeof gxHistGet_ === 'function' ? gxHistGet_(user, p) : gxJson_({ hist: { days: [], snap: null, off: true } });
   if (p.action === 'csvls') return gxCsvList_(user, p);
   if (p.action === 'csvget') return gxCsvGet_(user, p);
   if (!gxCanReadGid_(user, p.gid)) return gxJson_({ status: 'error', errors: [{ message: 'Your account has no access to this data. Ask the dashboard admin.' }] });
@@ -127,12 +128,13 @@ function doPost(e) {
   const user = gxUser_(req.key);
   if (!user) return gxJson_({ error: 'UNAUTHORIZED' });
   // Viewers read the IDS board and tracking; they change nothing.
-  if (user.role === 'viewer' && (req.action === 'ids' || req.action === 'track' || req.action === 'ai')) return gxJson_({ error: 'View only: this account cannot change the plan.' });
+  if (user.role === 'viewer' && (req.action === 'ids' || req.action === 'idshist' || req.action === 'track' || req.action === 'ai')) return gxJson_({ error: 'View only: this account cannot change the plan.' });
   // Live work orders: a screen that still plans from the CSV files (an old version, not reloaded) may not change the shared
   // plan or the ETA answers.
-  if ((req.action === 'ids' || req.action === 'eta') && typeof gxWoMode_ === 'function' && gxWoMode_() === 'live' && req.src !== 'live')
+  if ((req.action === 'ids' || req.action === 'eta' || req.action === 'idshist') && typeof gxWoMode_ === 'function' && gxWoMode_() === 'live' && req.src !== 'live')
     return gxJson_({ error: 'IDS sekarang memakai data live GX One. Muat ulang (reload) halaman ini.' });
   if (req.action === 'ids') return gxIdsPost_(user, req);
+  if (req.action === 'idshist') return typeof gxHistPost_ === 'function' ? gxHistPost_(user, req) : gxJson_({ hist: { off: true } });
   if (req.action === 'eta') return gxEtaPost_(user, req);
   if (req.action === 'track') return gxTrackPost_(user, req);
   if (req.action === 'ai' && user.role !== 'admin') return gxJson_({ error: 'AI notes are available to admins only.' });
@@ -304,7 +306,7 @@ function gxIdsPost_(user, req) {
         const k = id.slice(5);
         if (v) st.meta[k] = v; else delete st.meta[k];
       } else return;
-      if (id.indexOf('meta:') === 0 && !v) delete st.revs[id]; else st.revs[id] = cur + 1;
+      if (!v && (id.indexOf('meta:') === 0 || id.indexOf('@') > 0)) delete st.revs[id]; else st.revs[id] = cur + 1;
       changed = true;
     });
     (req.log || []).forEach(e => {

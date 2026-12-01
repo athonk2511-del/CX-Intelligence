@@ -1,4 +1,4 @@
-/* VERSI: LIVE12 (2026-12-01) */
+/* VERSI: LIVE13 (2026-12-01) */
 /* CX Intelligence — technician positions from the GX One tracker for the IDS, instead of Traccar.
  *
  * Add this file to the proxy project (+ → Script, name it "track"). It uses gxWoCall_ and GX_WO_TOKEN of wo.gs.
@@ -89,6 +89,15 @@ function gxTrkNames_(raw, map) {
   raw.forEach(function (o) { const emp = gxTrkPick_(o, 'emp', map), name = gxTrkPick_(o, 'name', map); if (emp && name) by[emp] = [emp, name, gxTrkPick_(o, 'office', map)]; });
   return Object.keys(by).sort().map(function (k) { return by[k]; });
 }
+// Since 2026-12-01 the technicians belong to the plan of a day (plan.tx); older plans keep them in the settings.
+function gxTrkCrews_(types) {
+  const out = [];
+  types.forEach(function (t) { 
+    const st = gxIdsLoad_(t), own = Object.keys(st.plans || {}).filter(function (n) { return n.indexOf('@') < 0 && st.plans[n] && st.plans[n].tx; });
+    if (own.length) own.forEach(function (n) { out.push({ crew: st.plans[n].tx }); }); else out.push(st.cfg);
+  });
+  return out;
+}
 // Employee ids linked to a team in the shared IDS settings ("Name|employee id, ...").
 function gxTrkLinked_(cfgs) {
   const out = {};
@@ -157,7 +166,7 @@ function gxTrkGet_(user, p) {
       const all = gxTrkPages_(function (path, q) { return gxWoCall_(path, q, false); }, GX_TRK, 'limit=200' + (extra ? '&' + extra : ''));
       const nz = gxTrkNormalize_(all.raw, map, Date.now());
       if (nz.issues.length) throw new Error(nz.issues.join(' '));
-      s = { at: Date.now(), rows: gxTrkNeeded_(nz.rows, gxTrkLinked_(['WWR', 'WCM'].map(function (t) { return gxIdsLoad_(t).cfg; }))) };
+      s = { at: Date.now(), rows: gxTrkNeeded_(nz.rows, gxTrkLinked_(gxTrkCrews_(['WWR', 'WCM']))) };
       // Arrivals never stop the positions: when they fail, the positions are answered without them.
       try {
         let st = null; try { st = JSON.parse(c.get('gxtrk_arr') || 'null'); } catch (e) {}
@@ -254,7 +263,9 @@ function gxSwitch_(key, value) {
 }
 // How many teams of each IDS are linked to a GX One technician.
 function gxLinkedTeams_(type) {
-  return ((((gxIdsLoad_(type, true).cfg) || {}).crew) || []).filter(function (x) { return x && String(x.gx || '').trim(); }).length;
+  const st = gxIdsLoad_(type, true), n = function (l) { return (l || []).filter(function (x) { return x && String(x.gx || '').trim(); }).length; };
+  const plans = Object.keys(st.plans || {}).map(function (k) { return st.plans[k]; }).filter(function (P) { return P && P.tx; });
+  return plans.length ? Math.max.apply(null, plans.map(function (P) { return n(P.tx); })) : n((st.cfg || {}).crew);
 }
 function gxTeams_(type) { return Math.round(+((gxIdsLoad_(type, true).cfg || {}).teams) || 0); }
 // IDS uses the GX One tracker. Teams get their tracker when the dispatcher names them in the morning.

@@ -7,7 +7,7 @@ Traccar tetap dipakai sampai `GX_TRACK_SOURCE` diisi `gxone`. Pengaturan Traccar
 ## 1. Pasang
 
 1. Upload isi zip ke repo (dan server dashboard).
-2. Apps Script: **+ → Script**, nama `track`, tempel isi `apps-script/track.gs`. Ganti isi `Roles.gs` dan `WO.gs` dengan versi terbaru. Baris pertama tiap file menyebut versinya: `WO.gs` LIVE6, `Roles.gs` LIVE12, `track.gs` LIVE12.
+2. Apps Script: **+ → Script**, nama `track`, tempel isi `apps-script/track.gs`. Ganti isi `Roles.gs` dan `WO.gs` dengan versi terbaru. Baris pertama tiap file menyebut versinya: `WO.gs` LIVE6, `Roles.gs` LIVE13, `track.gs` LIVE13.
 3. Pilih file **track**, fungsi **gxTrackTest** → **Run**. Salin seluruh log. Log tidak memuat nama, employee ID, atau koordinat.
 4. **Jangan lanjut ke langkah 2 sebelum log diperiksa.**
 
@@ -30,7 +30,7 @@ Halaman Script Properties hanya bisa menampilkan 50 baris dan sudah penuh oleh p
 
 ## Alur harian dispatcher
 
-1. **Malam:** susun plan kunjungan per area seperti biasa. Kosongkan nama team; teknisi dan tracker-nya ikut terlepas.
+1. **Malam:** klik **Besok**. Plan per area sudah dibuat otomatis tanpa nama team (lihat PLAN_HARIAN.md); tinggal dicek.
 2. **Pagi:** isi nama team di board, misalnya `Riski & Roy`. Nama yang cocok dengan tepat satu teknisi di cabang itu langsung terhubung, berikut tracker-nya.
 3. Yang belum muncul dipilih lewat **+ teknisi** di bawah nama team. Team tanpa nama otomatis diberi nama dari teknisinya.
 4. Baru setelah itu tugaskan teknisi di GX One. Penugasan baru memindahkan WO ke team teknisinya; WO yang sudah ditugaskan sebelum team diisi **tidak** dipindah, supaya plan area tidak berubah.

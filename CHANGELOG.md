@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-01 h (IDS: plan per tanggal dan history)
+
+### Added
+
+- **Plan besok otomatis** per area dari WO H+1, terpisah dari plan hari ini, dan menjadi plan hari ini saat tanggal berganti.
+- **Filter tanggal, bulan, tahun** di atas board, dengan history per hari: team, nama teknisi, WO, dan statusnya (`apps-script/history.gs`).
+- Tanda **TERLEWAT** untuk WO yang tidak selesai di hari sebelumnya.
+
+### Changed
+
+- Nama team dan teknisi tersimpan per tanggal dan per cabang, bukan di Settings.
+- WO baru tidak lagi ditaruh di jam yang sudah lewat; kalau tidak muat hari ini, masuk H+1.
+- Pending masuk ke team kalau date of work sama dengan tanggal plan.
+- Ganti hari di satu cabang tidak lagi menghapus status WO cabang lain.
+- Kartu TERTAHAN diganti panel WO TERTAHAN saat hari berganti.
+
 ## 2026-12-01 g (IDS: teknisi mengikuti alur harian dispatcher)
 
 ### Changed

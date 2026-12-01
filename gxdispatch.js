@@ -1,4 +1,4 @@
-// VERSI: LIVE12 (2026-12-01)
+// VERSI: LIVE13 (2026-12-01)
 // GlobalXtreme BI — IDS (Intelligence Dispatch System). One instance per work-order type: WWR and WCM run as separate pages.
 // Grid first: open jobs (latest WO per CID, still open) are grouped into fixed grid cells. A busy cell (more than gridMin WO)
 // gets its own anchor team, busy cells ranked by their total job score, then as many teams as it needs. A share of the teams
@@ -64,7 +64,7 @@ const URG = {
 };
 const STAT = { none: 'Not started', start: 'On the way', checkin: 'Checked in', checkout: 'Checked out' };
 // Version of this planner, stamped on plans it makes (shows in the change log which screens are up to date).
-const MOD_V = '2026-10-30d';
+const MOD_V = '2026-12-01h';
 // Longest note on a work order: about four lines on a board card, five in the list, so it is always shown in full.
 const NOTE_MAX = 140;
 // Built-in hubs per branch. The first hub is the default: every team departs from it unless another hub is assigned.
@@ -220,19 +220,26 @@ class Dispatch {
     store.save(this.LS, this.st);
     if (this.sh && this.sh.on) { clearTimeout(this._pushT); this._pushT = setTimeout(() => this.shPush(), 400); }
   }
-  changed(msg) { const P = this._ctx && this._ctx.P; if (P) P.touched = true; if (msg) this.note(msg); this.ver++; this.save(); this.onChange(); }
+  changed(msg) { const P = this._ctx && this._ctx.P; if (P) { P.touched = true; if (P.day) this._npEdit = Date.now(); } if (msg) this.note(msg); this.ver++; this.save(); this.onChange(); }
   note(msg) {
     const d = new Date();
     this.st.log.unshift({ id: d.getTime().toString(36) + Math.random().toString(36).slice(2, 7), at: d.getTime(), by: this.user || '', t: d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()), msg });
     this.st.log = this.st.log.slice(0, 200);
   }
-  tn(n) { const v = (this.st.cfg.names || [])[n]; return v && String(v).trim() ? String(v).trim() : 'Team ' + (n + 1); }
+  // Names and technicians belong to the plan of a day (2026-12-01): P.nm / P.tx. The settings keep hubs, shifts and
+  // trackers only. Plans from before (or in CSV mode) still use the settings.
+  own() { const x = this._ctx, P = x && x.P; return P && Array.isArray(P.tx) ? P : null; }
+  planNames() { const P = this.own(); return P ? P.nm || [] : this.st.cfg.names || []; }
+  crewAll() { const P = this.own(), c = this.st.cfg.crew || []; return P ? Array.from({ length: Math.max(c.length, P.tx.length) }, (_, i) => this.crew(i)) : c; }
+  putTx(P, i, patch) { const a = P.tx.slice(); while (a.length <= i) a.push(null); a[i] = { ...(a[i] || {}), ...patch }; P.tx = a; P.touched = true; if (P.day) this._npEdit = Date.now(); }
+  putNm(P, i, v) { const a = (P.nm || []).slice(); while (a.length <= i) a.push(''); a[i] = v; P.nm = a; P.touched = true; if (P.day) this._npEdit = Date.now(); }
+  tn(n) { const v = this.planNames()[n]; return v && String(v).trim() ? String(v).trim() : 'Team ' + (n + 1); }
   setName(n, v) {
-    const gx = this.nameLinks(n, v, this.st.cfg.crew || []); if (gx != null) this.putLinks(n, gx);
+    const gx = this.nameLinks(n, v, this.crewAll()); if (gx != null) this.putLinks(n, gx);
     this.rename(n, v);
     if (gx) this.note(this.tn(n) + ': teknisi GX One ' + gx.split(',').map(x => linkOf(x).name).join(', ') + ' dipasang dari nama team.');
   }
-  rename(n, v) { const a = (this.st.cfg.names || []).slice(); a[n] = String(v || '').slice(0, 40); this.st.cfg.names = a; if (this.ui.draft) { const b = (this.ui.draft.names || []).slice(); b[n] = a[n]; this.ui.draft.names = b; if (this.ui.base) { const o = JSON.parse(this.ui.base), c = (o.names || []).slice(); c[n] = a[n]; o.names = c; this.ui.base = JSON.stringify(o); } this.keepDraft(); } this.ver++; this.save(); this.onChange(); }
+  rename(n, v) { const a = this.planNames().slice(), O = this.own(); a[n] = String(v || '').slice(0, 40); if (O) this.putNm(O, n, a[n]); else this.st.cfg.names = a; if (this.ui.draft) { const b = (this.ui.draft.names || []).slice(); b[n] = a[n]; this.ui.draft.names = b; if (this.ui.base) { const o = JSON.parse(this.ui.base), c = (o.names || []).slice(); c[n] = a[n]; o.names = c; this.ui.base = JSON.stringify(o); } this.keepDraft(); } this.ver++; this.save(); this.onChange(); }
   meta(key) { return this.st.meta[key] || (this.st.meta[key] = { conf: 'none', stat: 'none', aging: [] }); }
 
   /* ---------- trackers (Traccar devices) assigned to teams ---------- */
@@ -529,7 +536,7 @@ class Dispatch {
   }
   fuOpen() {
     if (this.readOnly || !this._ctx || !this._J) return [];
-    const day = this.today(), name = this._ctx.name, J = this._J, out = [];
+    const day = this.today(), name = this._ctx.name, J = this._Jt || this._J, out = [];
     Object.keys(this.st.meta).forEach(k => {
       const f = (this.st.meta[k] || {}).fu;
       if (!f || f.ackAt || f.day !== day || f.branch !== name) return;
@@ -542,7 +549,7 @@ class Dispatch {
   }
   fuAck(keyA, agent) {
     const mt = this.st.meta[keyA], f = mt && mt.fu; if (!f || f.ackAt) return;
-    const J = this._J, a = J.by.get(keyA), b = f.next ? J.by.get(f.next) : null, who = String(agent || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    const J = this._Jt || this._J, a = J.by.get(keyA), b = f.next ? J.by.get(f.next) : null, who = String(agent || '').replace(/\s+/g, ' ').trim().slice(0, 40);
     if (b && !who) return;
     f.agent = who || null; f.by = this.user || ''; f.ackAt = Date.now();
     if (b) {
@@ -611,7 +618,7 @@ class Dispatch {
       if (window.addEventListener) { window.addEventListener('pointerdown', unlock, { once: true }); window.addEventListener('keydown', unlock, { once: true }); }
     }
     const L = this.fuOpen(), x = L.find(q => q.k === this.ui.alertSel); if (!x) return null;
-    const { f, a, b } = x, J = this._J;
+    const { f, a, b } = x, J = this._Jt || this._J;
     let names = []; try { names = store.load('gx.ids.agents') || []; } catch (er) {}
     const who = this.ui.fuName || '', can = !b || who.trim().length > 0;
     const ln = (t, st) => e('div', { style: { font: "500 13px 'Inter',system-ui,sans-serif", color: C.ink, lineHeight: 1.45, ...st } }, t);
@@ -818,7 +825,7 @@ class Dispatch {
   }
   // Live technicians for the IDS map: hidden teams and the "Live technicians" switch apply; team name in the label.
   mapDevices(list) {
-    if (this.ui.hideTech) return [];
+    if (this.ui.hideTech || (this._ctx && this._ctx.P && this._ctx.P.day)) return [];
     return (list || []).map(d => ({ d, t: this.teamOfDevice(d) })).filter(x => x.t < 0 || !this.ui.hidden.has(x.t))
       .map(x => x.t < 0 ? x.d : { ...x.d, name: this.tn(x.t) + ' · ' + x.d.name, tag: this.tn(x.t), fill: this.pal[x.t % this.pal.length] });
   }
@@ -900,21 +907,22 @@ class Dispatch {
       if (cf.has(id) && local !== server) lost.push(id);
       if (id === 'cfg' && server == null) return;
       this.setPart(id, server);
-      if (server == null) { delete sh.snap[id]; delete sh.revs[id]; } else { sh.snap[id] = server; sh.revs[id] = rev; }
+      if (server == null) { delete sh.snap[id]; if (rev) sh.revs[id] = rev; else delete sh.revs[id]; } else { sh.snap[id] = server; sh.revs[id] = rev; }
     });
     this.mergeLog(ids.log);
     this.afterSync(ids);
     const replayable = new Set((ops || []).map(o => 'plan:' + o.plan));
-    const shown = lost.filter(id => !replayable.has(id));
+    // Automatic work two screens did at the same moment (tomorrow's plan, the change of day): the first one counts, silently.
+    const quiet = Date.now() - (this._rolledAt || 0) < 90000, shown = lost.filter(id => !replayable.has(id) && !(quiet && id !== 'cfg') && !(/^plan:.*@/.test(id) && Date.now() - (this._npEdit || 0) > 15000));
     if (shown.length) {
-      const what = shown.map(id => id === 'cfg' ? 'the settings' : id.startsWith('plan:') ? 'the ' + id.slice(5) + ' plan' : 'work order ' + id.slice(5));
+      const what = shown.map(id => id === 'cfg' ? 'the settings' : id.startsWith('plan:') ? 'the ' + id.slice(5).replace('@', ' ') + ' plan' : 'work order ' + id.slice(5));
       sh.msg = { at: Date.now(), text: (ids.by ? ids.by : 'Someone') + ' changed ' + [...new Set(what)].join(', ') + ' at the same time. Their version is shown; redo your change if it is still needed.' };
     }
     return lost;
   }
   // Re-apply this screen's card moves on top of the plan someone else just saved.
   replay(ops, lost) {
-    const J = this._J, done = [], skipped = [];
+    const J = this._Jt || this._J, done = [], skipped = [];
     this._replaying = true;
     try {
       ops.forEach(o => {
@@ -924,10 +932,10 @@ class Dispatch {
         const list = (o.dest === 'next' ? P.next : P.teams[o.dest]).filter(k => k !== o.key);
         let idx = o.before ? list.indexOf(o.before) : list.length;
         if (idx < 0) idx = o.idx == null ? list.length : Math.min(o.idx, list.length);
-        this.move(P, o.key, o.dest, idx, (j.wo || o.key) + ' move re-applied after a simultaneous change by ' + (this.sh.by || 'someone') + '.');
+        this._rpKey = o.plan; this.move(P, o.key, o.dest, idx, (j.wo || o.key) + ' move re-applied after a simultaneous change by ' + (this.sh.by || 'someone') + '.');
         done.push(o.key);
       });
-    } finally { this._replaying = false; }
+    } finally { this._replaying = false; this._rpKey = null; }
     if (skipped.length) this.sh.msg = { at: Date.now(), text: (this.sh.by || 'Someone') + ' changed the plan at the same time. ' + skipped.length + ' of your moves could not be re-applied (job started or gone); check the board.' };
     else if (done.length) this.sh.msg = { at: Date.now(), text: 'Merged with ' + (this.sh.by || 'someone') + '\u2019s change made at the same time; your ' + (done.length === 1 ? 'move was' : done.length + ' moves were') + ' re-applied.' };
   }
@@ -1023,7 +1031,7 @@ class Dispatch {
       if (cat === OTHER) skipped.unknown++;
       const j = { key: String(w.wo || (this.type + '-' + m.cid[i])), i, type: this.type, wo: w.wo || '—', cid: String(m.cid[i]), uid: m.uid[i] || '', name: m.name[i] || '', area: m.area ? m.area[i] || '' : '',
         lat: m.lat[i], lng: m.lng[i], t: w.t || 0, raw: w.raw || '', prog: state === 1, cat, prob: w.prob || w.cat || '', prio: w.prio || '', noPrio: !tier, tier: tier || 'Normal',
-        pend, forced: !!fz, tech: w.tech || '', techId: w.techId || '' };
+        pend, forced: !!fz, tech: w.tech || '', techId: w.techId || '', dow: w.dow || '' };
       const c = this.M.cellOf(j.lat, j.lng, cfg.gridKm * 1000);
       j.cell = { c: c[0], r: c[1], key: c[0] + ',' + c[1] };
       if ((this.st.meta[j.key] || {}).cx) { cx.push(j); continue; }
@@ -1038,7 +1046,7 @@ class Dispatch {
       const w = woBy && woBy.get(String(f.cid)); if (!w || String(w.wo) !== k || w.state > 1) return;
       const tier = tierOf(w.prio), cat = this.catOf(w.cat, w.prob), ll = isFinite(f.lat) && isFinite(f.lng);
       const j = { key: k, i: -1, type: this.type, wo: w.wo, cid: String(f.cid), uid: f.uid || '', name: f.name || '', area: f.area || '', lat: ll ? +f.lat : NaN, lng: ll ? +f.lng : NaN, t: w.t || 0, raw: w.raw || '',
-        prog: w.state === 1, cat, prob: w.prob || w.cat || '', prio: w.prio || '', noPrio: !tier, tier: tier || 'Normal', pend: !!w.pend || /pending/i.test(String(w.raw || '')), forced: true, offMap: true, noLoc: !ll,
+        prog: w.state === 1, cat, prob: w.prob || w.cat || '', prio: w.prio || '', noPrio: !tier, tier: tier || 'Normal', pend: !!w.pend || /pending/i.test(String(w.raw || '')), forced: true, offMap: true, noLoc: !ll, dow: w.dow || '',
         cell: { c: null, r: null, key: 'noloc' } };
       if (ll) { const c = this.M.cellOf(j.lat, j.lng, cfg.gridKm * 1000); j.cell = { c: c[0], r: c[1], key: c[0] + ',' + c[1] }; }
       if ((this.st.meta[k] || {}).cx) cx.push(j); else list.push(j);
@@ -1068,7 +1076,7 @@ class Dispatch {
   }
   base(m, bi, J) { return this.bases(m, bi, J)[0]; }
   // Per-team setup: start base, shift start and the technician app ID that sends break / problem events.
-  crew(i) { return (this.st.cfg.crew || [])[i] || {}; }
+  crew(i) { const c = (this.st.cfg.crew || [])[i] || {}, P = this.own(); if (!P) return c; const t = P.tx[i] || {}; return { ...c, gx: t.gx || '', gxd: t.gxd || '', gxn: t.gxn || '' }; }
   // Departure hub of a team: the hub assigned in Crew settings (or on the board), else the first hub = default
   // (GlobalXtreme HQ Kerobokan for Bali). The team departs from and returns to this hub every day.
   hubOf(i) { const BS = this._BS || [], b = this.crew(i).base; return b != null && b !== '' && +b >= 0 && BS[+b] ? +b : 0; }
@@ -1099,7 +1107,7 @@ class Dispatch {
   // Planning setup (number of teams, hubs, shifts) is admin-only unless the admin lets dispatchers change it.
   canPlan() { return !this.readOnly && (!this.limited || !!this.st.cfg.dispPlan); }
   setCrew(i, patch) { const a = (this.st.cfg.crew || []).slice(); a[i] = { ...(a[i] || {}), ...patch }; this.st.cfg.crew = a; }
-  nowMin() { const d = new Date(); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; }
+  nowMin() { if (this._asDay) return 1439; const d = new Date(); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; }
   // Planned lunch, taken out of every team's day. Replaced by the real break once the technician app reports one.
   // Lunch sits the same time after shift start as in the default shift (12:00 for 09:00 = 3 h in).
   lunchE(i) {
@@ -1229,7 +1237,7 @@ class Dispatch {
   }
   // Technicians of this branch's open work orders, with how many each has.
   techList() {
-    const n = new Map(), J = this._J;
+    const n = new Map(), J = this._Jt || this._J;
     if (J) J.list.forEach(j => { if (j.tech && !j.fin) { const k = j.techId ? '#' + j.techId.toLowerCase() : techKey(j.tech), x = n.get(k) || { name: j.tech, id: j.techId || '', n: 0 }; x.n++; n.set(k, x); } });
     if (this.gxTracker()) this.devs().forEach(v => { const k = '#' + String(v.uniqueId).toLowerCase(); if (!n.has(k)) n.set(k, { name: v.name, id: String(v.uniqueId), n: 0 }); });
     (this._techAll || []).forEach(t => { const k = '#' + String(t.id).toLowerCase(); if (!n.has(k)) n.set(k, { name: t.name, id: String(t.id), office: t.office, n: 0 }); else n.get(k).office = t.office; });
@@ -1279,18 +1287,18 @@ class Dispatch {
     if (!String(name || '').trim()) return c.gx ? '' : null;
     const r = this.techMatch(name, this.otherLinks(crew, n));
     if (r.got.length) return r.got.join(', ');
-    return c.gx && c.gxd !== this.today() ? '' : null;      // another name than yesterday: yesterday's technicians do not stay
+    return c.gx && c.gxd !== ((this.own() || {}).date || this.today()) ? '' : null;      // another name than yesterday: yesterday's technicians do not stay
   }
   putLinks(n, gx) {
-    const set = a => { const x = (a || []).slice(); x[n] = { ...(x[n] || {}), gx, gxd: this.today() }; return x; };
-    this.st.cfg.crew = set(this.st.cfg.crew);
+    const set = a => { const x = (a || []).slice(); x[n] = { ...(x[n] || {}), gx, gxd: (this.own() || {}).date || this.today() }; return x; };
+    const O = this.own(); if (O) this.putTx(O, n, { gx, gxd: O.date }); else this.st.cfg.crew = set(this.st.cfg.crew);
     if (this.ui.draft) { this.ui.draft.crew = set(this.ui.draft.crew); if (this.ui.base) { const o = JSON.parse(this.ui.base); o.crew = set(o.crew); this.ui.base = JSON.stringify(o); } this.keepDraft(); }
   }
   // Technician chosen in the header of a team: an unnamed team gets its name from the technicians.
   techPick(n, v) {
     const links = this.techNames(n).concat([v]); this.putLinks(n, links.join(', '));
-    const short = links.map(x => linkOf(x).name.split(/\s+/).slice(0, 2).join(' ')).join(' & ').slice(0, 40), was = String((this.st.cfg.names || [])[n] || '').trim();
-    if (!was || was === this.crew(n).gxn) { const c = this.st.cfg.crew.slice(); c[n] = { ...c[n], gxn: short }; this.st.cfg.crew = c; this.rename(n, short); }
+    const short = links.map(x => linkOf(x).name.split(/\s+/).slice(0, 2).join(' ')).join(' & ').slice(0, 40), was = String(this.planNames()[n] || '').trim();
+    if (!was || was === this.crew(n).gxn) { const O = this.own(); if (O) this.putTx(O, n, { gxn: short }); else { const c = this.st.cfg.crew.slice(); c[n] = { ...c[n], gxn: short }; this.st.cfg.crew = c; } this.rename(n, short); }
     this.changed(this.tn(n) + ': teknisi GX One ' + linkOf(v).name + ' dipasang.');
   }
   techDrop(n, k) { const l = this.techNames(n), x = l[k]; this.putLinks(n, l.filter((y, i) => i !== k).join(', ')); this.changed(this.tn(n) + ': teknisi GX One ' + linkOf(x).name + ' dilepas.'); }
@@ -1298,7 +1306,7 @@ class Dispatch {
     if (!this.isLive() && !this.gxTracker()) return null;
     const mine = this.techNames(n), ro = this.readOnly, dv = this.gxTracker() ? this.devs() : null;
     if (ro && !mine.length) return null;
-    const other = this.otherLinks(this.st.cfg.crew, n), opts = ro ? [] : this.techList().filter(t => !mine.some(x => sameTech(linkOf(x), t.name, t.id)) && !other.some(o => sameTech(o, t.name, t.id)));
+    const other = this.otherLinks(this.crewAll(), n), opts = ro ? [] : this.techList().filter(t => !mine.some(x => sameTech(linkOf(x), t.name, t.id)) && !other.some(o => sameTech(o, t.name, t.id)));
     const br = String((this._ctx && this._ctx.name) || '').toLowerCase(), here = opts.filter(t => !t.office || !br || t.office.toLowerCase().includes(br)).sort((a, b) => a.name.localeCompare(b.name));
     return e('div', { key: 'th', style: { display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' } },
       ...mine.map((x, i) => { const l = linkOf(x), t = dv && dv.find(v => sameTech(l, v.name, v.uniqueId)), on = t && t.state === 'online';
@@ -1564,7 +1572,7 @@ class Dispatch {
         P.prov = false;
         if (this.road.m.size) {
           // Only a plan nobody has touched yet (created in the last 3 minutes, no changes) is re-run with road times.
-          if (!this.readOnly && !Object.keys(P.manual || {}).length && !P.touched && Date.now() - (P.born || 0) < 180000) { this.autoPlan(P, this._J, x.B, true); this.note('New plan re-run with road drive times.'); }
+          if (!this.readOnly && !Object.keys(P.manual || {}).length && !P.touched && Date.now() - (P.born || 0) < 180000) { const J = this._Jt || this._J; this.as(P, J, () => this.autoPlan(P, J, x.B, true)); this.note('New plan re-run with road drive times.'); }
           else this.note('Road drive times loaded: ETAs updated, the order of the jobs was kept.');
         }
         this.save();
@@ -1641,7 +1649,7 @@ class Dispatch {
   cfgSig() { const c = this.st.cfg; return [c.start, c.end, c.lastBefore, JSON.stringify(c.crew || []), c.zTour, c.zDense, c.zMid, c.zOpen, c.tR, c.homeDetour, c.speed, c.road, c.roadOn, c.gridMin, c.lunchAt, c.lunchMin, c.slaB0, c.slaBd, c.sla, c.slaVip, c.nearH, c.nearM, c.nearDelay, Math.floor(Date.now() / 600000), JSON.stringify(c.dur), JSON.stringify(c.jobTypes || null), JSON.stringify(Object.values(this.st.meta).map(x => (x && x.aging ? x.aging.length : 0)))].join('|'); }
 
   /* ---------- planning ---------- */
-  today() { return ymd(new Date()); }
+  today() { return this._asDay || ymd(new Date()); }
   // The working day n days after today (local time), as yyyy-mm-dd.
   dayAfter(n) { const d = new Date(); d.setDate(d.getDate() + n); return ymd(d); }
   // A plan prepared ahead for a later working day (usually the evening before).
@@ -1655,11 +1663,21 @@ class Dispatch {
     const name = m.branches[bi] || 'Branch', day = this.today();
     let P = this.st.plans[name];
     this.stale = null;
-    if (P && Array.isArray(P.home) && P.date < day) { this.stale = P.date; this.behind = false; return null; }
+    this.rolling = null;
+    if (P && Array.isArray(P.home) && P.date < day) {
+      this.stale = P.date; this.behind = false;
+      if (!this.isLive() || this.readOnly) return null;
+      return this.rollDay(name, P, J, B) ? this.plan(m, bi, J, B) : null;
+    }
     // Viewers never build or change a plan: they see the shared one exactly as the dispatchers left it.
     if (this.readOnly) { this.behind = false; return P && P.date >= day && Array.isArray(P.home) ? P : null; }
     if (P && !Array.isArray(P.home)) P = null;
     if (!P) return this.makePlan(name, day, J, B, []);
+    if (this.isLive() && !Array.isArray(P.tx)) {   // once: the names and technicians of the settings belong to this plan
+      P.nm = (this.st.cfg.names || []).slice(); P.tx = (this.st.cfg.crew || []).map(x => x && (x.gx || x.gxn) ? { gx: x.gx || '', gxd: x.gxd || '', gxn: x.gxn || '' } : null);
+      this.save();
+    }
+    this._ctx.P = P;
     if (!Array.isArray(P.tb)) P.tb = P.teams.map(() => 0);
     if (!Array.isArray(P.role)) P.role = P.teams.map((t, i) => P.home[i] ? 'anchor' : null);
     this.syncTeams(P);
@@ -1694,7 +1712,7 @@ class Dispatch {
       // Marked "BARU" until a dispatcher checks it (2026-11-17): up = when the WO file was uploaded, at = when it joined.
       const add = P.added || (P.added = {}), at = Date.now(), up = m.woUpdated || at;
       fresh.forEach(j => { add[j.key] = { at, up }; });
-      fresh.sort(this.cmp).forEach(j => { if (j.pend || j.noLoc) { P.next.push(j.key); P.why[j.key] = j.pend ? 'pending' : 'manual'; return; } if (!this.place(P, j, B)) { P.next.push(j.key); P.why[j.key] = 'internal'; } });
+      fresh.sort(this.cmp).forEach(j => { if (this.aside(P, j)) { P.next.push(j.key); P.why[j.key] = j.pend ? 'pending' : 'manual'; return; } if (!this.place(P, j, B)) { P.next.push(j.key); P.why[j.key] = 'internal'; } });
       // The log names each new WO and where it went, so the change log alone shows what an upload changed.
       const to = j => { const n = P.teams.findIndex(t => t.includes(j.key)); return j.wo + ' → ' + (n >= 0 ? this.tn(n) : 'H+1'); };
       this.note(fresh.length + ' new work order' + (fresh.length > 1 ? 's' : '') + ' added to the ' + name + ' plan: ' + fresh.slice(0, 15).map(to).join(', ') + (fresh.length > 15 ? ', …' : '') + '.');
@@ -1797,10 +1815,10 @@ class Dispatch {
     const done = k => { const j = J.by.get(k); return !j || this.coOf(j) != null; };
     const idle = P.teams.map((t, i) => i).filter(i => P.teams[i].every(done));
     if (!idle.length) return 0;
-    const pool = P.next.filter(k => (P.why[k] || 'internal') === 'internal' && !P.manual[k]).map(k => J.by.get(k)).filter(j => j && !j.pend && !j.noLoc).sort(this.cmp);
+    const pool = P.next.filter(k => (P.why[k] || 'internal') === 'internal' && !P.manual[k] && !this.forNext(P, k)).map(k => J.by.get(k)).filter(j => j && !j.pend && !j.noLoc).sort(this.cmp);
     if (!pool.length) return 0;
     const cfg = this.st.cfg, empty = new Set(idle.filter(i => !P.teams[i].length)), got = {}, S = new Map();
-    const st = i => { if (!S.has(i)) S.set(i, this.state(P.teams[i], this.tbase(P, i), i, P)); return S.get(i); };
+    const st = i => { if (!S.has(i)) S.set(i, this.fromNow(P, this.state(P.teams[i], this.tbase(P, i), i, P))); return S.get(i); };
     const moved = [];
     pool.forEach(j => {
       let best = null;
@@ -1840,11 +1858,289 @@ class Dispatch {
     const doneK = {}; (done || []).forEach(k => { gone[k] = now; doneK[k] = 1; });
     const JJ = done && done.length ? { ...J, list: J.list.filter(j => !gone[j.key]) } : J;
     const P = this.st.plans[name] = { date: day, teams: [], home: [], next: [], why: {}, manual: {}, prov: this.st.cfg.roadOn && this.road.busy(), reb: !ahead && this.nowMin() >= this.st.cfg.rebAt ? day : null };
+    if (this.isLive()) { P.nm = []; P.tx = []; this._ctx.P = P; }
     this.autoPlan(P, JJ, B, false);
     P.dataAt = this.dataAt || 0; P.doneK = doneK; P.hold = hold || {}; P.gone = gone; P.goneV = 2; P.addedV = 1; P.born = now; P.touched = false; P.v = MOD_V;
     this.note(this.type + ' plan for ' + name + ' on ' + this.fmtDay(day) + ' created: ' + P.teams.reduce((a, t) => a + t.length, 0) + ' jobs scheduled, ' + P.next.length + ' deferred' + (P.prov ? ' (provisional until road times load).' : '.'));
     this.save();
     return P;
+  }
+  /* ---------- a plan per date (2026-12-01, live mode) ----------
+     plans[branch] is today's plan, plans[branch + '@' + date] tomorrow's (P.day = that date). Tomorrow's plan holds the WO
+     of today's H+1 list (and, once a team's shift is over, the WO it never started), in teams by area, without names.
+     It follows the H+1 list by itself; a dispatcher can already change it, name its teams and confirm customers. When
+     the date changes it becomes today's plan; the WO left over from the day before are placed by area, marked "Terlewat". */
+  nextKey() { return this._ctx.name + '@' + this.dayAfter(1); }
+  // Already promised for tomorrow: never pulled into an idle team of today.
+  forNext(P, k) {
+    if (!this.isLive() || !P || P.day || !this._ctx) return false;
+    const N = this.st.plans[this.nextKey()];
+    return !!(N && N.manual && N.manual[k]) || (this.st.meta[k] || {}).conf === 'ok';
+  }
+  pickJobs(J, keys) {
+    const sig = [...keys].sort().join(','), c = this._nj;
+    if (c && c.J === J && c.sig === sig) return c.v;
+    const list = J.list.filter(j => keys.has(j.key)), v = { ...J, list, by: new Map(list.map(j => [j.key, j])), cx: [], cxBy: new Map() };
+    this._nj = { J, sig, v }; return v;
+  }
+  // Run a planning step as if plan N (with its names) and its jobs were on screen.
+  as(N, J, fn) { const x = this._ctx, P0 = x.P, J0 = this._J; x.P = N; this._J = J; try { return fn(); } finally { x.P = P0; this._J = J0; } }
+  nextPlan(P, J, B) {
+    if (!this.isLive() || !P || P.day || P.date !== this.today()) return null;
+    const day = this.dayAfter(1), name = this._ctx.name, key = name + '@' + day, now = this.nowMin(), G = P.gone || {};
+    const write = !this.readOnly && this.active && !this.behind && (!this.api || (this.sh && this.sh.ready));
+    let N = this.st.plans[key], dirty = false;
+    if (N && !Array.isArray(N.home)) N = null;
+    const late = P.teams.flatMap((ids, i) => now >= this.tend(i) + 30 ? ids.filter(k => { const j = J.by.get(k); return j && !this.locked(j) && !j.fin && this.coOf(j) == null; }) : []);
+    const want = new Set(P.next.concat(late).filter(k => J.by.has(k) && !(G[k] && P.doneK && P.doneK[k])));
+    const NJ = this.pickJobs(J, want);
+    if (!write) {
+      if (!N) return null;
+      const V = { ...N, teams: N.teams.map(t => t.filter(k => NJ.by.has(k))), next: N.next.filter(k => NJ.by.has(k)) };
+      return { P: V, J: NJ, key };
+    }
+    Object.keys(this.st.plans).forEach(k => { if (k.startsWith(name + '@') && k !== key) { delete this.st.plans[k]; dirty = true; } });
+    const build = first => {
+      const tx = N.tx, nm = N.nm;
+      this.as(N, J, () => this.autoPlan(N, NJ, B, false));
+      N.tx = tx; N.nm = nm; N.built = Date.now(); N.prov = this.st.cfg.roadOn && this.road.busy(); N.touched = false;
+      if (first) this.note(this.type + ' plan ' + name + ' untuk ' + this.fmtDay(day) + ' dibuat otomatis per area: ' + N.teams.reduce((a, t) => a + t.length, 0) + ' WO di ' + N.teams.filter(t => t.length).length + ' team, ' + N.next.length + ' belum muat.');
+      dirty = true;
+    };
+    if (!N) {
+      N = this.st.plans[key] = { day, date: day, teams: [], home: [], tb: [], role: [], next: [], why: {}, manual: {}, over: {}, nm: [], tx: [], gxT: {}, gxL: {}, ev: {}, hold: {}, doneK: {}, gone: {}, goneV: 2, addedV: 1, born: Date.now(), v: MOD_V };
+      build(true);
+    } else {
+      const nT = Math.max(1, Math.round(this.st.cfg.teams)), n0 = N.teams.length;
+      if (n0 > nT) { N.teams.slice(nT).flat().forEach(k => { N.next.push(k); N.why[k] = 'internal'; }); ['teams', 'home', 'tb', 'role'].forEach(f => { N[f] = (N[f] || []).slice(0, nT); }); dirty = true; }
+      this.syncTeams(N); if (N.teams.length !== n0) dirty = true;
+      const seen = new Set(), keep = k => { if (!want.has(k) || seen.has(k)) return false; seen.add(k); return true; };
+      const before = N.teams.flat().length + N.next.length;
+      N.teams = N.teams.map(t => t.filter(keep)); N.next = N.next.filter(keep);
+      const gone = before - seen.size, add = [...want].filter(k => !seen.has(k)).concat(N.next.filter(k => N.why[k] === 'pending' && !this.aside(N, J.by.get(k))));
+      const free = !N.touched && !Object.keys(N.manual || {}).length;
+      if (free && (((add.length || gone) && Date.now() - (N.built || 0) > 600000) || (N.prov && this.road.m.size && !this.road.busy()))) build(false);
+      else if (add.length || gone) {
+        N.teams.forEach((t, i) => { if (!t.length) { N.home[i] = null; if (N.role) N.role[i] = null; } });
+        const js = add.map(k => J.by.get(k)).sort(this.cmp); N.next = N.next.filter(k => !add.includes(k));
+        this.as(N, J, () => js.forEach(j => {
+          delete N.why[j.key];
+          if (this.aside(N, j)) { N.next.push(j.key); N.why[j.key] = j.pend ? 'pending' : 'manual'; }
+          else if (!this.place(N, j, B)) { N.next.push(j.key); N.why[j.key] = 'internal'; }
+        }));
+        Object.keys(N.manual).forEach(k => { if (!want.has(k)) delete N.manual[k]; });
+        Object.keys(N.why).forEach(k => { if (!N.next.includes(k)) delete N.why[k]; });
+        dirty = true;
+      }
+    }
+    const over = {}; late.forEach(k => { over[k] = P.date; }); P.next.forEach(k => { if (P.over && P.over[k] && want.has(k)) over[k] = P.over[k]; });
+    if (JSON.stringify(over) !== JSON.stringify(N.over || {})) { N.over = over; dirty = true; }
+    if (dirty) this.save();
+    return { P: N, J: NJ, key };
+  }
+  // The date changed: close the old plan and start today's, by the first dispatcher screen with the latest plan and data.
+  rollDay(name, O, J, B) {
+    const day = this.today(), sh = this.sh, wait = (t, force) => { this.rolling = { t, force }; clearTimeout(this._rollT); this._rollT = setTimeout(() => this.onChange(), 3000); return false; };
+    if (!this.active) return wait('Menyiapkan plan hari ini…');
+    if (this.api && !sh.unsupported && !(sh.on && Date.now() - (sh.lastOk || 0) < 30000)) {
+      if (Date.now() - (this._rollPoll || 0) > 4000) { this._rollPoll = Date.now(); setTimeout(() => this.shPoll(true), 0); }
+      return wait('Memuat plan bersama terbaru sebelum menyiapkan plan hari ini…' + (sh.err ? ' (' + sh.err + ')' : ''));
+    }
+    if (!this.ui.rollForce && Date.now() - (this.dataAt || 0) > 15 * 60000) {
+      if (this._host && this._host.idsBehind) this._host.idsBehind();
+      return wait('Memuat data WO terbaru dari GX One sebelum menyiapkan plan hari ini…', true);
+    }
+    const W = this._rollAt || (this._rollAt = {}), wk = name + '|' + day;
+    if (!W[wk]) W[wk] = Date.now() + (this.api ? Math.random() * 9000 : 0);   // two screens rarely start at the same moment
+    if (Date.now() < W[wk] && !this.ui.rollForce) return wait('Menyiapkan plan hari ini…');
+    this.ui.rollForce = false;
+    this.ui.settings = false; this.ui.drag = null; this.ui.drop = null;
+    const from = O.date, N0 = this.st.plans[name + '@' + day], N = N0 && Array.isArray(N0.home) ? N0 : null, out = {};
+    O.teams.flat().forEach(k => { const j = J.by.get(k); if (j && ((this.st.meta[k] || {}).stat === 'checkout' || j.fin)) out[k] = 1; });
+    Object.keys(O.doneK || {}).concat(Object.keys(O.hold || {})).forEach(k => { if (J.by.has(k) && (O.gone || {})[k] && !O.teams.some(t => t.includes(k)) && !O.next.includes(k)) out[k] = 1; });
+    const left = O.teams.flat().filter(k => J.by.has(k) && !out[k]);
+    this.histFinal(O, J, B);
+    this.rollMeta(O, N, J);
+    let P;
+    if (N) {
+      const seen = new Set(), keep = k => { if (!J.by.has(k) || out[k] || seen.has(k)) return false; seen.add(k); return true; };
+      P = JSON.parse(JSON.stringify(N)); ['day', 'built', 'prov', 'touched'].forEach(f => { delete P[f]; });
+      P.teams = P.teams.map(t => t.filter(keep)); P.next = P.next.filter(keep);
+      P.teams.forEach((t, i) => { if (!t.length) { P.home[i] = null; if (P.role) P.role[i] = null; } });
+      const now = Date.now(), gone = {}; Object.keys(out).forEach(k => { gone[k] = now; });
+      Object.assign(P, { date: day, ev: {}, gone, doneK: { ...out }, hold: {}, goneV: 2, addedV: 1, born: now, dataAt: this.dataAt || 0, prov: false, reb: day, touched: false, added: {} });
+      this.st.plans[name] = P;
+      this.as(P, J, () => {
+        this.syncTeams(P);
+        left.filter(k => !seen.has(k)).map(k => J.by.get(k)).sort(this.cmp).forEach(j => {
+          if (this.aside(P, j)) { P.next.push(j.key); P.why[j.key] = j.pend ? 'pending' : 'manual'; }
+          else if (!this.place(P, j, B)) { P.next.push(j.key); P.why[j.key] = 'internal'; }
+        });
+      });
+    } else P = this.makePlan(name, day, J, B, Object.keys(out), {});
+    P.over = {}; left.forEach(k => { P.over[k] = from; });
+    const all = new Set([...P.teams.flat(), ...P.next]);
+    [O.over, N && N.over].forEach(v => Object.keys(v || {}).forEach(k => { if (all.has(k) && !P.over[k]) P.over[k] = v[k]; }));
+    Object.keys(this.st.plans).forEach(k => { if (k.startsWith(name + '@') && k.slice(name.length + 1) <= day) delete this.st.plans[k]; });
+    this._rolledAt = Date.now(); this.stale = null; this._nj = null; this._need = null; this._layer = null;
+    const nl = left.filter(k => all.has(k)).length;
+    this.note('Hari baru: plan ' + this.type + ' ' + name + ' ' + this.fmtDay(day) + ' dibuat otomatis per area' + (N ? ' dari plan besok' : '') + ': ' + P.teams.flat().length + ' WO di ' + P.teams.filter(t => t.length).length + ' team, ' + P.next.length + ' H+1' + (nl ? '; ' + nl + ' WO terlewat dari ' + this.fmtDay(from, true) + ' masuk ke team area hari ini' : '') + '. Nama team dan teknisi ' + ((P.nm || []).some(Boolean) ? 'memakai yang sudah diisi.' : 'dikosongkan.'));
+    this.ver++; this.save();
+    return true;
+  }
+  // Statuses of the day that ended are cleared, for the WO of that plan only (other branches keep theirs). Confirmations
+  // given for tomorrow's WO stay, notes always stay.
+  rollMeta(O, N, J) {
+    const day = this.today(), nx = new Set(O.next), mine = new Set([...O.teams.flat(), ...O.next]), cus = k => !!(N && N.next.includes(k) && N.why[k] === 'customer');
+    const age = k => { if (!J.by.has(k)) return; const mt = this.meta(k); if (!mt.aging) mt.aging = []; if (!mt.aging.includes(O.date)) mt.aging.push(O.date); };
+    O.next.forEach(k => { if (O.why[k] !== 'customer') age(k); });
+    O.teams.flat().forEach(k => { const j = J.by.get(k); if (j && !j.prog && !j.fin && (this.st.meta[k] || {}).stat !== 'checkout') age(k); });
+    const others = Object.keys(this.st.plans).filter(n => this.st.plans[n] !== O && this.st.plans[n] !== N && Array.isArray(this.st.plans[n].teams)).map(n => new Set([...this.st.plans[n].teams.flat(), ...this.st.plans[n].next]));
+    Object.keys(this.st.meta).forEach(k => {
+      const mt = this.st.meta[k];
+      if (k.startsWith('~idle:')) { if (!mt.idle || mt.idle.day < day) delete this.st.meta[k]; return; }
+      if (others.some(s => s.has(k)) || this.otherBranchForce(k)) return;
+      if (!J.by.has(k)) { if (!(J.cxBy && J.cxBy.has(k)) && !(mt.cx && Date.now() - mt.cx.at < 14 * 864e5)) delete this.st.meta[k]; return; }
+      if (!mt.cx) mt.conf = mine.has(k) && nx.has(k) && (mt.conf !== 'resched' || cus(k)) ? mt.conf || 'none' : 'none';
+      mt.stat = 'none'; ['co', 'coDay', 'ci', 'ciDay', 'ciAuto', 'noAuto', 'coAuto', 'noAutoCo', 'coUndo', 'reopen', 'gx', 'fu'].forEach(f => { delete mt[f]; });
+    });
+  }
+
+  /* ---------- daily history (apps-script/history.gs) ---------- */
+  // One row per WO: [wo, cid, uid, name, area, type, tier, eta, end, check-in, check-out, status, confirmation, GX One, technician, over, note]
+  histSnap(P, T, J) {
+    const m = this._ctx.m, at = new Map(); T.forEach(t => t.rows.forEach(r => at.set(r.k, r)));
+    const row = k => {
+      const j = J.by.get(k), mt = this.st.meta[k] || {}, r = at.get(k), g = j && m.woRep && m.woRep.get(String(j.wo).toUpperCase()), o = j || { key: k }, ci = this.ciOf(o), co = this.coOf(o);
+      return [j ? j.wo : k, j ? j.cid : '', j ? j.uid : '', j ? j.name : '', j ? j.area : '', j ? j.cat : '', j ? j.tier : '', r ? Math.round(r.arr) : null, r ? Math.round(r.end) : null, ci == null ? null : Math.round(ci), co == null ? null : Math.round(co), mt.stat || 'none', mt.conf || 'none', g ? g.rep || g.st : '', j ? j.tech || '' : '', (P.over && P.over[k]) || '', mt.note || ''];
+    };
+    const teams = P.teams.map((ids, i) => ({ n: this.tn(i), t: this.techNames(i).map(x => linkOf(x).name).join(', '), h: (this.tbase(P, i) || {}).name || '', a: (this.workArea(P, i) || {}).name || '', rows: ids.map(row) })).map((t, i) => t.rows.length || t.t || t.n !== 'Team ' + (i + 1) ? t : null).filter(Boolean);
+    return { v: 1, teams, next: P.next.map(k => { const j = J.by.get(k); return j ? [j.wo, j.cid, j.uid, j.name, j.area, j.cat, j.tier, P.why[k] || ''] : [k, '', '', '', '', '', '', '']; }) };
+  }
+  histSum(snap) {
+    const L = snap.teams.filter(t => t.rows.length), rows = L.flatMap(t => t.rows);
+    return { teams: L.length, wo: rows.length, done: rows.filter(r => r[10] != null || r[11] === 'checkout').length, technicians: snap.teams.map(t => t.t ? t.n + ': ' + t.t : /^Team \d+$/.test(t.n) ? '' : t.n).filter(Boolean).join('; ') };
+  }
+  histPublish(P, T) {
+    if (!this.api || !this.api.histPost || !this.isLive() || this.readOnly || !this.active || !this.sh.on || P.day || P.date !== this.today()) return;
+    const k = this._ctx.name + '|' + P.date, H = this._hp || (this._hp = {}), last = H[k];
+    if (last && (last.busy || Date.now() - last.at < 5 * 60000)) return;
+    let snap; try { snap = this.histSnap(P, T, this._J); } catch (e) { return; }
+    const sig = JSON.stringify(snap); if (last && last.sig === sig) return;
+    H[k] = { at: Date.now(), sig, busy: true };
+    this.api.histPost({ type: this.type, branch: this._ctx.name, date: P.date, snap, sum: this.histSum(snap) })
+      .then(h => { this._histErr = h && h.off ? 'off' : ''; }).catch(e => { H[k].sig = ''; this._histErr = (e && e.message) || 'failed'; }).finally(() => { H[k].busy = false; });
+  }
+  // The last state of a day that no screen saved (kept only when the history has nothing for that date).
+  histFinal(O, J, B) {
+    if (!this.api || !this.api.histPost) return;
+    try {
+      const V = { ...O, teams: O.teams.map(t => t.filter(k => J.by.has(k))) };
+      const snap = this.as(O, J, () => { this._asDay = O.date; try { return this.histSnap(O, this.calc(V, B), J); } finally { this._asDay = null; } });
+      this.api.histPost({ type: this.type, branch: this._ctx.name, date: O.date, snap, sum: this.histSum(snap), onlyNew: true }).catch(() => {});
+    } catch (e) { this._asDay = null; }
+  }
+  histLoad(key, q) {
+    const H = this._hist || (this._hist = {}), k = this._ctx.name + '|' + key, c = H[k];
+    if (c && (c.busy || (c.err ? Date.now() - c.at < 20000 : Date.now() - c.at < 5 * 60000))) return c;
+    const n = H[k] = { busy: true, v: c && c.v, at: Date.now() };
+    if (!this.api || !this.api.hist) { n.busy = false; n.err = 'plan bersama tidak aktif'; return n; }
+    this.api.hist(this.type, this._ctx.name, q).then(v => { n.v = v; n.err = ''; }).catch(e => { n.err = (e && e.message) || 'gagal'; }).finally(() => { n.busy = false; n.at = Date.now(); this.onChange(); });
+    return n;
+  }
+
+  /* ---------- date / month / year filter above the board ---------- */
+  dayKind() {
+    if (!this.isLive() || !this.ui.day) return 'today';
+    const d = this.ui.day, t = this.today();
+    return d.length === 7 ? 'month' : d === t ? 'today' : d < t ? 'past' : d === this.dayAfter(1) ? 'next' : 'later';
+  }
+  setDay(d) {
+    const t = this.today(), m = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(d || ''); if (!m) return;
+    if (m[3]) { const max = new Date(+m[1], +m[2], 0).getDate(); d = m[1] + '-' + m[2] + '-' + pad(Math.min(+m[3], max)); }
+    this.ui.day = d === t ? null : d; this.ui.settings = false; this.ui.draft = null; this.ui.drag = null; this.ui.drop = null; this.ui.armed = false; this._layer = null; this._need = null; this.ver++; this.onChange();
+  }
+  dayText(d) { const [y, mo, x] = d.split('-').map(Number); return x ? new Date(y, mo - 1, x).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : new Date(y, mo - 1, 1).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }); }
+  dayBar(e, N) {
+    if (!this.isLive()) return null;
+    const t = this.today(), cur = this.ui.day || t, [y, mo, dd0] = cur.split('-'), kind = this.dayKind(), tm = this.dayAfter(1);
+    const sel = (k, label, val, opts, fn) => e('label', { key: k, style: { display: 'inline-flex', alignItems: 'center', gap: 5, font: SANS, color: C.muted } }, label,
+      e('select', { value: val, 'aria-label': label, onChange: ev => fn(ev.target.value), style: { padding: '5px 7px', border: '1px solid ' + C.line, borderRadius: 3, background: C.white, color: C.ink, font: SANS, cursor: 'pointer' } }, ...opts.map(o => e('option', { key: o[0], value: o[0] }, o[1]))));
+    const b = (k, label, d, on) => e('button', { key: k, type: 'button', 'aria-pressed': !!on, onClick: () => this.setDay(d), style: { padding: '5px 10px', border: '1px solid ' + (on ? C.ink : C.line), borderRadius: 3, background: on ? C.ink : C.white, color: on ? C.white : C.ink, font: SANS, cursor: 'pointer', whiteSpace: 'nowrap' } }, label);
+    const step = n => { if (kind === 'month') { const d = new Date(+y, +mo - 1 + n, 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1); } return ymd(new Date(+y, +mo - 1, +dd0 + n)); };
+    const days = new Date(+y, +mo, 0).getDate(), Y = new Date().getFullYear(), y0 = Math.min(2026, +y), yrs = Array.from({ length: Math.max(Y + 1, +y) - y0 + 1 }, (_, i) => String(y0 + i));
+    const nWo = N ? N.P.teams.flat().length : 0, nTm = N ? N.P.teams.filter(x => x.length).length : 0;
+    const note = { today: 'Plan hari ini', next: 'Plan besok, dibuat otomatis per area', past: 'History (tidak bisa diubah)', later: 'Belum ada plan per team', month: 'Rekap bulan' }[kind];
+    return e('div', { key: 'daybar', role: 'group', 'aria-label': 'Filter tanggal plan', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 10px', padding: '8px 10px', border: '1px solid ' + (kind === 'today' ? C.line : C.accDeep), borderRadius: 4, background: kind === 'today' ? C.paper : 'var(--gx-acc-bg)' } },
+      b('pv', '◀', step(-1)),
+      sel('d', 'Tanggal', kind === 'month' ? '' : dd0, [['', 'Semua']].concat(Array.from({ length: days }, (_, i) => [pad(i + 1), String(i + 1)])), v => this.setDay(y + '-' + mo + (v ? '-' + v : ''))),
+      sel('m', 'Bulan', mo, Array.from({ length: 12 }, (_, i) => [pad(i + 1), new Date(2026, i, 1).toLocaleDateString('id-ID', { month: 'long' })]), v => this.setDay(y + '-' + v + (kind === 'month' ? '' : '-' + dd0))),
+      sel('y', 'Tahun', y, yrs.map(v => [v, v]), v => this.setDay(v + '-' + mo + (kind === 'month' ? '' : '-' + dd0))),
+      b('nx', '▶', step(1)),
+      b('td', 'Hari ini', t, kind === 'today'), b('tm', 'Besok' + (N ? ' · ' + nWo + ' WO di ' + nTm + ' team' : ''), tm, kind === 'next'),
+      e('span', { key: 'tx', style: { font: "600 12.5px 'Inter',system-ui,sans-serif", color: C.ink } }, this.dayText(cur)),
+      e('span', { key: 'nt', style: { font: SANS, color: C.muted } }, note + (kind === 'today' && this._histErr === 'off' ? ' · history belum aktif (history.gs)' : kind === 'today' && this._histErr ? ' · history belum tersimpan: ' + this._histErr : '')));
+  }
+  histTable(e, heads, rows) {
+    const th = { padding: '5px 6px', textAlign: 'left', font: "600 10.5px 'JetBrains Mono',ui-monospace,monospace", color: C.muted, borderBottom: '1px solid ' + C.line, whiteSpace: 'nowrap' }, td = { padding: '5px 6px', font: SANS, color: C.text, borderBottom: '1px solid ' + C.soft, verticalAlign: 'top' };
+    return e('div', { style: { overflowX: 'auto' } }, e('table', { style: { width: '100%', borderCollapse: 'collapse' } },
+      e('thead', null, e('tr', null, ...heads.map(h => e('th', { key: h, style: th }, h)))),
+      e('tbody', null, ...rows.map((r, i) => e('tr', { key: i }, ...r.map((c, n) => e('td', { key: n, style: n === 0 ? { ...td, whiteSpace: 'nowrap' } : td }, c)))))));
+  }
+  histState(r, past) {
+    const [ci, co, st, conf] = [r[9], r[10], r[11], r[12]];
+    if (co != null || st === 'checkout') return ['Selesai' + (co != null ? ' ' + hm(co) : ''), C.good];
+    if (ci != null || st === 'checkin') return ['Check-in' + (ci != null ? ' ' + hm(ci) : '') + ', belum check-out', C.warn];
+    if (st === 'start') return ['Dalam perjalanan', C.warn];
+    if (conf === 'resched') return ['Pelanggan minta reschedule', C.warn];
+    if (conf === 'cancel') return ['Dibatalkan', C.muted];
+    return past ? ['Terlewat', C.bad] : ['Belum dikerjakan', C.muted];
+  }
+  histView(e, P, N, J) {
+    const kind = this.dayKind(), d = this.ui.day, msg = (t, tone) => e('p', { key: 'm', style: { margin: '10px 0', font: "400 13px/1.6 'Inter',system-ui,sans-serif", color: tone || C.muted } }, t);
+    const off = 'History belum aktif: tambahkan file history.gs di Apps Script, jalankan gxHistSetup satu kali, lalu deploy versi baru.';
+    if (kind === 'later') {
+      const L = J.list.filter(j => j.dow === d && !j.fin).sort((a, b) => a.area.localeCompare(b.area) || this.cmp(a, b));
+      return e('div', { key: 'hv' }, msg('Plan per team untuk tanggal ini dibuat otomatis satu hari sebelumnya, dari WO H+1 per area. ' + (L.length ? 'WO dengan date of work tanggal ini di GX One: ' + L.length + '.' : 'Belum ada WO dengan date of work tanggal ini di GX One.')),
+        L.length ? this.histTable(e, ['WO', 'Pelanggan', 'Area', 'Job', 'Prioritas', 'Status GX One', 'Teknisi GX One'], L.map(j => [j.wo, (j.uid || j.name || '—') + ' · CID ' + j.cid, j.area, j.cat, j.tier, j.raw, j.tech || '—'])) : null);
+    }
+    if (kind === 'month') {
+      const h = this.histLoad(d, { month: d }), t = this.today(), by = {};
+      ((h.v && h.v.days) || []).forEach(x => { by[x.date] = [x.teams, x.wo, x.done, x.technicians]; });
+      if (P && P.date === t && t.startsWith(d)) { const T = P.teams.flat(); by[t] = [P.teams.filter(x => x.length).length, T.length, T.filter(k => this.coOf(J.by.get(k) || { key: k }) != null).length, 'Hari ini']; }
+      if (N && N.P.date.startsWith(d)) by[N.P.date] = [N.P.teams.filter(x => x.length).length, N.P.teams.flat().length, 0, 'Besok (plan otomatis)'];
+      const dow = {}; J.list.forEach(j => { if (j.dow && !j.fin && j.dow.startsWith(d) && j.dow > this.dayAfter(1)) dow[j.dow] = (dow[j.dow] || 0) + 1; });
+      Object.keys(dow).forEach(x => { if (!by[x]) by[x] = ['—', dow[x], 0, 'date of work di GX One']; });
+      const L = Object.keys(by).sort();
+      return e('div', { key: 'hv' }, h.busy ? msg('Memuat history…') : null, h.err ? msg('History tidak bisa dibuka: ' + h.err + '.', C.bad) : null, h.v && h.v.off ? msg(off, C.warn) : null,
+        L.length ? this.histTable(e, ['Tanggal', 'Team', 'WO', 'Selesai', 'Belum', 'Teknisi', ''], L.map(x => [this.dayText(x), by[x][0], by[x][1], by[x][2], x <= t ? by[x][1] - by[x][2] : '—', by[x][3] || '—',
+          e('button', { type: 'button', onClick: () => this.setDay(x), style: { padding: '2px 9px', border: '1px solid ' + C.line, borderRadius: 3, background: C.white, color: C.ink, font: SANS, cursor: 'pointer' } }, 'Buka')])) : h.busy ? null : msg('Belum ada data di bulan ini.'));
+    }
+    const h = this.histLoad(d, { date: d }), sn = h.v && h.v.snap;
+    if (!sn) return e('div', { key: 'hv' }, h.busy ? msg('Memuat history…') : h.err ? msg('History tidak bisa dibuka: ' + h.err + '.', C.bad) : h.v && h.v.off ? msg(off, C.warn) : msg('Tidak ada history tersimpan untuk tanggal ini. History mulai tersimpan sejak versi LIVE13 aktif, selama ada layar IDS yang dibuka hari itu.'));
+    const q = String(this.ui.histQ || '').trim().toLowerCase(), hit = r => !q || r.some(x => String(x == null ? '' : x).toLowerCase().includes(q));
+    const teams = sn.teams.map(t => ({ ...t, show: !q || [t.n, t.t].some(x => String(x).toLowerCase().includes(q)) ? t.rows : t.rows.filter(hit) })).filter(t => t.show.length || (!q && t.t));
+    const sum = this.histSum(sn), nx = (sn.next || []).filter(hit), tm = x => x == null ? '—' : hm(x);
+    return e('div', { key: 'hv', style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+      e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px 14px', alignItems: 'center' } },
+        e('span', { style: { font: "600 13px 'Inter',system-ui,sans-serif", color: C.ink } }, sum.teams + ' team · ' + sum.wo + ' WO · ' + sum.done + ' selesai · ' + (sum.wo - sum.done) + ' belum selesai'),
+        e('span', { style: { font: SANS, color: C.muted } }, 'Tersimpan terakhir ' + (h.v.at ? new Date(h.v.at).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—')),
+        e('input', { type: 'search', value: this.ui.histQ || '', placeholder: 'Cari WO, pelanggan, team, teknisi…', 'aria-label': 'Cari di history', onChange: ev => { this.ui.histQ = ev.target.value; this.onChange(); }, style: { flex: '1 1 220px', maxWidth: 340, padding: '6px 9px', border: '1px solid ' + C.line, borderRadius: 3, background: C.white, color: C.ink, font: SANS } })),
+      ...teams.map((t, i) => e('section', { key: 't' + i, style: { border: '1px solid ' + C.line, borderRadius: 4, background: C.white, padding: '8px 10px' } },
+        e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '3px 12px', marginBottom: 4 } },
+          e('span', { style: { font: "700 13px 'Inter',system-ui,sans-serif", color: C.ink } }, t.n),
+          e('span', { style: { font: "600 12.5px 'Inter',system-ui,sans-serif", color: t.t ? C.ink : C.muted } }, 'Teknisi: ' + (t.t || (/^Team \d+$/.test(t.n) ? 'belum diisi' : t.n))),
+          e('span', { style: { font: SANS, color: C.muted } }, [t.a, t.h, t.rows.length + ' WO'].filter(Boolean).join(' · '))),
+        t.show.length ? this.histTable(e, ['WO', 'Pelanggan', 'Area', 'Job', 'ETA', 'Check-in', 'Check-out', 'Status', 'GX One', 'Teknisi GX One', 'Catatan'], t.show.map(r => { const s = this.histState(r, true); return [
+          r[0], (r[2] || r[3] || '—') + ' · CID ' + r[1], r[4], r[5] + ' · ' + r[6], tm(r[7]), tm(r[9]), tm(r[10]), e('span', { style: { color: s[1], fontWeight: 600 } }, s[0]), r[13] || '—', r[14] || '—', [r[15] ? 'Terlewat dari ' + r[15] : '', r[16]].filter(Boolean).join('. ') || '—']; })) : null)),
+      nx.length ? e('section', { key: 'nx', style: { border: '1px solid ' + C.warnLine, borderRadius: 4, background: C.white, padding: '8px 10px' } },
+        e('div', { style: { font: "700 13px 'Inter',system-ui,sans-serif", color: C.warn, marginBottom: 4 } }, 'H+1 pada hari itu · ' + nx.length + ' WO'),
+        this.histTable(e, ['WO', 'Pelanggan', 'Area', 'Job', 'Prioritas', 'Alasan'], nx.map(r => [r[0], (r[2] || r[3] || '—') + ' · CID ' + r[1], r[4], r[5], r[6], { pending: 'Pending', customer: 'permintaan pelanggan', manual: 'tanpa lokasi' }[r[7]] || 'tidak muat'])) ) : null);
+  }
+  // WO left over from an earlier day.
+  overBadge(e, P, j) {
+    const d = P && P.over && P.over[j.key]; if (!d || this.coOf(j) != null) return null;
+    return e('span', { key: 'ov', title: 'Tidak selesai di plan ' + this.dayText(d) + '. Ditempatkan lagi ke team area ini, bukan ke team hari itu.', style: { padding: '1px 7px', borderRadius: 3, background: C.bad, color: '#FFFFFF', font: "700 10.5px 'Inter',system-ui,sans-serif", letterSpacing: '0.04em', whiteSpace: 'nowrap' } }, 'TERLEWAT ' + this.dayText(d).split(' ').slice(1, 3).join(' '));
   }
   // Checked out on this plan (tracker or dispatcher) while GX One has not confirmed it: where each one stood. It keeps that
   // place, at the top of its team, and is never sent to another team or to H+1. Earlier ones still open are carried along.
@@ -1938,6 +2234,8 @@ class Dispatch {
   }
   // Short message for actions that are not possible right now (shown on the Shared line).
   block(text) { this.sh.msg = { text, at: Date.now() }; this.onChange(); }
+  // Kept out of the teams: no location, or Pending unless GX One gives it this very working day as date of work (2026-12-01).
+  aside(P, j) { return !!j.noLoc || (!!j.pend && !(this.isLive() && j.dow && j.dow === P.date)); }
   // 1. Busy cells (more than gridMin WO), highest total score first: each gets one anchor team, then is topped up to the teams
   //    it needs, keeping floatPct of the teams back as floaters. 2. Each anchor team works its own cell, highest score first.
   // 3. Anchor teams with hours left take jobs from the 8 neighbouring cells (ring2 = 1), highest score first.
@@ -1964,7 +2262,7 @@ class Dispatch {
     const hadT = P.gxT || {}; P.gxT = {};
     const tmap = this.techMap(nT);
     if (this.isLive() && tmap.size) J.list.slice().sort(this.cmp).forEach(j => { const was = hadT[j.key], m = techMark(j); if (was === '=' + m) P.gxT[j.key] = was; if (placed.has(j.key) || was !== m) return; const i = this.techTeam(P, j, tmap); if (i == null) return; placed.add(j.key); this.techPut(P, i, j); });
-    const side = J.list.filter(j => (j.pend || j.noLoc) && !placed.has(j.key)).map(j => j.key);   // Pending / no location: H+1
+    const side = J.list.filter(j => this.aside(P, j) && !placed.has(j.key)).map(j => j.key);   // Pending / no location: H+1
     side.forEach(k => placed.add(k));
     const CX = this.clusters(J.list.filter(j => !placed.has(j.key)), B);
     const reserve = CX.list.length ? Math.min(nT - 1, Math.round(nT * (+cfg.floatPct || 0) / 100)) : 0;
@@ -2059,6 +2357,13 @@ class Dispatch {
     P.dataAt = Math.max(P.dataAt || 0, this.dataAt || 0);
     if (orphan.length) this.note(orphan.length + ' started job' + (orphan.length > 1 ? 's' : '') + ' belonged to a removed team; moved to H+1 for the dispatcher to reassign.');
   }
+  // Work added during the day cannot start in the past (live mode): after hours it does not fit and waits in H+1.
+  fromNow(P, s) {
+    if (!this.isLive() || !P || P.date !== this.today()) return s;
+    s.t = Math.max(s.t, this.nowMin());
+    while (s.k.i < s.E.length && s.E[s.k.i].end != null && s.E[s.k.i].end <= s.t && s.E[s.k.i].type !== 'mass') s.k.i++;
+    return s;
+  }
   // Walk a route in order. A job not yet started that no longer fits the working day is dropped; started jobs always stay.
   fitRoute(P, i, ids) {
     const s = this.fresh(i, P, this.tbase(P, i)), drop = [];
@@ -2077,7 +2382,7 @@ class Dispatch {
       if (!P.home[i]) return;
       const fl = (P.role || [])[i] === 'floater', ring = this.ringK(P.home[i], j.cell.key);
       if (!fl && ring > Math.max(0, +cfg.ring || 0)) return;
-      const s = this.state(ids.slice(), this.tbase(P, i), i, P), f = this.fit(s, j);
+      const s = this.fromNow(P, this.state(ids.slice(), this.tbase(P, i), i, P)), f = this.fit(s, j);
       if (!this.ok(f) || (ids.length && f.hop > (fl ? cfg.hop2 : cfg.maxHop))) return;
       const r = (fl ? (+cfg.ring || 0) + 1 : ring) * 1e4 + f.hop;
       if (!best || r < best.r) best = { ids, r };
@@ -2086,7 +2391,7 @@ class Dispatch {
     // an urgent one forward by hand when needed.
     if (best) { best.ids.push(j.key); return true; }
     const i = P.teams.findIndex((ids, n) => !P.home[n] && !ids.length);
-    if (i >= 0 && this.ok(this.fit(this.fresh(i, P, this.tbase(P, i)), j))) {
+    if (i >= 0 && this.ok(this.fit(this.fromNow(P, this.fresh(i, P, this.tbase(P, i))), j))) {
       P.teams[i].push(j.key); P.home[i] = j.cell.key; P.tb[i] = this.hubOf(i); if (P.role) P.role[i] = 'floater'; return true;
     }
     return false;
@@ -2242,7 +2547,7 @@ class Dispatch {
         if (n > 0 && hop > cfg.maxHop) f.push(['warn', hop + ' min drive, limit ' + cfg.maxHop]);
         if (j.tier === 'VIP' && this.urgent(j) && ids.slice(0, n).some(x => { const y = J.by.get(x); return !(y.tier === 'VIP' && this.urgent(y)) && !this.locked(y); })) f.push(['warn', 'Urgent VIP: move before the other jobs']);
         if (this.breached(j)) f.push(['warn', 'SLA overdue · booster +' + this.slaBoost(j)]);
-        if (this.soon(j)) { const due = this.nowMin() + this.rem(j); if (end > due) f.push(['bad', 'Misses SLA: due ' + hm(due) + ', done ' + hm(end)]); }
+        if (this.soon(j) && !P.day) { const due = this.nowMin() + this.rem(j); if (end > due) f.push(['bad', 'Misses SLA: due ' + hm(due) + ', done ' + hm(end)]); }
         if ((this.st.meta[k] || {}).conf === 'noresp') f.push(['warn', 'No answer yet: consider the end of the route']);
         work += co != null || dv >= 1 ? Math.max(0, end - arr - (co != null ? 0 : sp.dl)) : this.dur(j); trav += hop; dist += d; t = end; pos = j;
         const nr = P.near && P.near[k] && n > 0 && ids[n - 1] === P.near[k].from ? P.near[k] : null;
@@ -2461,6 +2766,7 @@ class Dispatch {
   }
   appEvent(o) {
     const x = this._ctx; if (!x || !x.P || !o) return { ok: false, error: 'IDS not loaded' };
+    if (x.Pt && x.P !== x.Pt) return this.as(x.Pt, this._Jt || this._J, () => this.appEvent(o));
     const P = x.P, nT = P.teams.length;
     let i = typeof o.team === 'number' ? o.team : -1;
     if (i < 0) for (let n = 0; n < nT; n++) { const c = this.crew(n); if ((o.app && c.app && String(c.app) === String(o.app)) || (o.team && this.tn(n).toLowerCase() === String(o.team).toLowerCase())) { i = n; break; } }
@@ -2580,7 +2886,7 @@ class Dispatch {
       // 2026-11-10: a job already in a team stays in that team at its place, even when the day runs long (the board flags
       // it); only the dispatcher moves it. Time freed by a check-out or a cancel is used for extra work from H+1, added
       // at the end of a route.
-      const back = P.next.filter(k => (P.why[k] || 'internal') === 'internal' && !P.manual[k] && J.by.has(k));
+      const back = P.next.filter(k => (P.why[k] || 'internal') === 'internal' && !P.manual[k] && !this.forNext(P, k) && J.by.has(k));
       const pool = back.map(k => J.by.get(k)).filter(Boolean).sort(this.cmp);
       const inPool = new Set(pool.map(j => j.key)), left = [];
       P.next = P.next.filter(k => !inPool.has(k));
@@ -2596,11 +2902,11 @@ class Dispatch {
     this.changed(msg + ' Plan recalculated (' + how + ')' + (ch.length ? ': ' + ch.join(', ') + '.' : ', no job changed team; ETAs updated.'));
   }
   move(P, key, dest, idx, label) {
-    const J = this._J, j = J.by.get(key);
+    const J = this._rpKey ? this._Jt || this._J : this._J, j = J.by.get(key);
     // A started job stays where it is, except one waiting in H+1: a dispatcher may hand it to any team (2026-11-11).
     if (!j || (this.locked(j) && !P.next.includes(key))) return;
     // Remembered until the server has it, so it can be re-applied on top of someone else's simultaneous change.
-    if (this.sh && this.sh.on) (this.sh.ops = this.sh.ops || []).push({ plan: this._ctx && this._ctx.name, key, dest, idx, before: this.neighbour(P, key, dest, idx) });
+    if (this.sh && this.sh.on) (this.sh.ops = this.sh.ops || []).push({ plan: this._rpKey || (this._ctx && (this._ctx.pkey || this._ctx.name)), key, dest, idx, before: this.neighbour(P, key, dest, idx) });
     const from = P.next.includes(key) ? 'H+1' : this.tn(P.teams.findIndex(t => t.includes(key)));
     P.teams = P.teams.map(t => t.filter(k => k !== key));
     P.next = P.next.filter(k => k !== key);
@@ -2671,7 +2977,7 @@ class Dispatch {
     const B = this._ctx.B, k = j.key;
     if (!P.teams.some(t => t.includes(k)) && !P.next.includes(k)) {
       const jj = this._J.by.get(k);
-      if (jj && (jj.pend || jj.noLoc)) { P.next.push(k); P.why[k] = jj.pend ? 'pending' : 'manual'; }
+      if (jj && this.aside(P, jj)) { P.next.push(k); P.why[k] = jj.pend ? 'pending' : 'manual'; }
       else if (jj && !this.place(P, jj, B)) { P.next.push(k); P.why[k] = 'internal'; }
     }
     const where = P.next.includes(k) ? 'H+1' : this.tn(P.teams.findIndex(t => t.includes(k)));
@@ -2728,7 +3034,8 @@ class Dispatch {
     const R = this.R, e = R.createElement, host = ctx.host, cfg = this.st.cfg;
     const bi = this.branchIdx(m, ctx.hostBi);
     this.migrateRules();
-    const J = this._J = this.jobs(m, bi);
+    let J = this._J = this._Jt = this.jobs(m, bi);
+    this._host = host;
     const BS = this._BS = this.bases(m, bi, J), B = BS[0];
     this.ensureRoad(J, B);
     this._ctx = { m, bi, B, name: m.branches[bi] };
@@ -2739,7 +3046,10 @@ class Dispatch {
     // remove work orders from the shared plan for everyone.
     if (ctx.dataProblem) return note('Work orders not loaded', 'The work-order files could not be read on this screen, so the board is hidden to keep the shared plan safe. ' + ctx.dataProblem + ' Reload the page; if this stays, ask the dashboard admin.', C.bad || '#D9483B');
     this._devs = ctx.devices || null; this._arr = ctx.arrivals || {};
-    const P = this.plan(m, bi, J, B);
+    let P = this.plan(m, bi, J, B);
+    if (!P && this.rolling) return { kpis: [], cards: [host.card('Plan hari ini', { span: 12, body: e('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 10 } },
+      e('p', { style: { margin: 0, font: "400 13px/1.6 'Inter',system-ui,sans-serif", color: C.text } }, this.rolling.t),
+      this.rolling.force ? e('button', { type: 'button', onClick: () => { this.ui.rollForce = true; this.onChange(); }, style: { padding: '6px 12px', border: '1px solid ' + C.line, borderRadius: 3, background: C.white, color: C.ink, font: SANS, cursor: 'pointer' } }, 'Lanjut dengan data WO terakhir') : null) })] };
     if (!P && this.stale) {
       const old = this.st.plans[m.branches[bi]] || {}, nJob = (old.teams || []).flat().length, nMan = Object.keys(old.manual || {}).length;
       const nConf = (old.teams || []).flat().filter(k => { const c = (this.st.meta[k] || {}).conf; return c && c !== 'none'; }).length;
@@ -2768,8 +3078,15 @@ class Dispatch {
     const rebDue = !this.readOnly && cfg.rebOn && P.date === this.today() && P.reb !== P.date && !P.prov && this.nowMin() >= cfg.rebAt;
     if (this.active) this.loadTech();
     if (this.active) { this.autoGx(P); this.autoTech(P); this.autoTag(P); this.autoMass(P); this.autoCheckout(P); this.autoCheckin(P); this.idleCheck(P); }
-    const T = this.calc(P, B);
+    let T = this.calc(P, B);
     this.etaPublish(P, T);
+    this.histPublish(P, T);
+    const NX = this.nextPlan(P, J, B), kind = this.dayKind(), Pt = P;
+    this._ctx.Pt = P;
+    if (kind === 'next' && NX) {   // tomorrow's plan on the board and on the map
+      P = this._ctx.P = NX.P; J = this._J = NX.J; this._ctx.pkey = NX.key;
+      T = this.calc(P, B);
+    }
     this.ensureRoutes(P, B);
     const G = this._cells = this.cellStats(P, B);
     const pal = this.pal, col = n => pal[n % pal.length];
@@ -2818,13 +3135,13 @@ class Dispatch {
         : brs.map(i => chip('br' + i, i === bi, m.branches[i], null, null, () => { cfg.branch = m.branches[i]; this._jobs = null; this.changed(); }))),
       row('Plan', [
         e('span', { key: 'pd', style: { font: MONO, color: C.ink } }, this.fmtDay(P.date)),
-        this.future(P) ? pill('Prepared ahead · kept as it is until Re-plan', 'acc', 'pf') : null,
+        this.future(P) ? pill(P.day ? 'Plan besok · otomatis per area' : 'Prepared ahead · kept as it is until Re-plan', 'acc', 'pf') : null,
         e('span', { key: 'pb', style: { font: SANS, color: C.muted } }, BS.length > 1 ? 'from ' + BS.length + ' bases' : 'from ' + B.name + (B.guess ? ' (approx.)' : '')),
         this.readOnly ? e('span', { key: 'ro', style: { padding: '2px 8px', borderRadius: 3, background: C.soft, color: C.ink, font: "600 11px 'Inter',system-ui,sans-serif" } }, 'View only') : null,
-        this.readOnly ? null : btn('rp', armed ? 'Click again: rebuild the whole schedule (teams and order change)' : 'Re-plan (rebuild schedule)', () => this.replan(), true, armed ? { background: C.bad, borderColor: C.bad } : null),
-        !this.readOnly && P.date === this.today() && this.nowMin() >= Math.max(...P.teams.map((t, i) => this.tend(i)), cfg.end) - 30
+        this.readOnly || (kind !== 'today' && kind !== 'next') ? null : btn('rp', armed ? 'Click again: rebuild the whole schedule (teams and order change)' : 'Re-plan (rebuild schedule)', () => this.replan(), true, armed ? { background: C.bad, borderColor: C.bad } : null),
+        !this.isLive() && !this.readOnly && P.date === this.today() && this.nowMin() >= Math.max(...P.teams.map((t, i) => this.tend(i)), cfg.end) - 30
           ? e('span', { key: 'eve', style: { padding: '2px 8px', border: '1px solid ' + C.warnLine, borderRadius: 3, background: C.warnBg, color: C.warn, font: SANS } }, 'Planning tomorrow? Press Prepare plan first: this board is today\u2019s plan.') : null,
-        !this.readOnly && P.date === this.today() ? (() => {
+        !this.isLive() && !this.readOnly && P.date === this.today() ? (() => {
           const tgt = this.ui.prepDay && this.ui.prepDay > this.today() ? this.ui.prepDay : this.dayAfter(1), on = this.ui.prepArmed;
           return e('span', { key: 'prep', style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
             btn('pp', on ? 'Click again: close today, plan ' + this.fmtDay(tgt, true) : 'Prepare plan for', () => this.prepare(tgt), true, on ? { background: C.bad, borderColor: C.bad } : null),
@@ -2832,7 +3149,7 @@ class Dispatch {
               onChange: ev => { this.ui.prepDay = ev.target.value; this.ui.prepArmed = false; this.onChange(); },
               style: { padding: '3px 6px', border: '1px solid ' + C.line, borderRadius: 3, font: SANS, color: C.ink, background: C.white } }));
         })() : null,
-        this.readOnly ? null : btn('td', 'Tidy all routes', () => { P.near = {}; P.nearSave = {}; P.teams = P.teams.map((ids, i) => ids.length ? this.nearPass(P, i, this.tidy(ids, this.tbase(P, i), P.ret)) : ids); this.changed('All routes put in order: started jobs, urgent VIP, then highest score first (ties: nearest stop), non-urgent VIP after the existing work.'); }),
+        this.readOnly || (kind !== 'today' && kind !== 'next') ? null : btn('td', 'Tidy all routes', () => { P.near = {}; P.nearSave = {}; P.teams = P.teams.map((ids, i) => ids.length ? this.nearPass(P, i, this.tidy(ids, this.tbase(P, i), P.ret)) : ids); this.changed('All routes put in order: started jobs, urgent VIP, then highest score first (ties: nearest stop), non-urgent VIP after the existing work.'); }),
         this.readOnly ? null : btn('st', this.ui.settings ? (this.limited ? 'Hide teams & crew ▴' : 'Hide settings ▴') : (this.limited ? 'Teams & crew ▾' : 'Settings ▾'), () => { if (this.ui.settings) this.ui.settings = false; else this.openSettings(); this.onChange(); }, false, this.ui.settings ? { borderColor: C.ink, background: C.bg } : null),
         !this.readOnly && this.draftDirty() && !this.ui.settings ? e('span', { key: 'dd', style: { display: 'inline-flex', alignItems: 'center', gap: 6, font: SANS, color: C.warn } }, 'Unsaved settings changes',
           btn('dsv', 'Save', () => this.saveSettings(), true, null), btn('ddc', 'Discard', () => this.discardSettings())) : null,
@@ -2918,14 +3235,17 @@ class Dispatch {
         note: 'A busy cell holds more than ' + cfg.gridMin + ' open WO, or an urgent VIP (Wiredown, Power), and gets its own anchor team. Busy cells are staffed in order of the total score of their jobs, then topped up to Teams needed = the fewest teams that fit every job of the cell between ' + hm(cfg.start) + ' and ' + hm(cfg.end) + ' after lunch. ' + (cfg.floatPct ? cfg.floatPct + '% of the teams are kept as floaters for isolated jobs. ' : '') + 'Anchor teams with hours left take jobs from the 8 neighbouring cells only, highest score first; floaters take what is left anywhere, highest score first, and every team with hours left picks up WO on the way back to base (at most ' + cfg.homeDetour + ' min extra per stop). A WO may start up to ' + cfg.lastBefore + ' min before the team\u2019s own shift end and may finish after it. SLA ' + cfg.sla + ' h, VIP ' + cfg.slaVip + ' h, counted from WO Created inside ' + hm(cfg.start) + '–' + hm(cfg.end) + ' and paused while the customer asks to reschedule; overdue jobs get the booster. ' + (cfg.rebOn ? 'At ' + hm(cfg.rebAt) + ' the board offers a rebalance; the plan only changes if a dispatcher chooses it. ' : '') + 'Remaining jobs go to H+1.',
       }),
       host.card('Dispatch board', {
-        span: 12, meta: sched + ' scheduled · ' + P.next.length + ' deferred · ' + Object.keys(P.manual).length + ' manual changes',
+        span: 12, meta: kind === 'past' || kind === 'later' || kind === 'month' ? this.dayText(this.ui.day) : sched + ' scheduled · ' + P.next.length + ' deferred · ' + Object.keys(P.manual).length + ' manual changes',
         body: e('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
-          e('div', { style: { display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 } }, this.searchBox(e, P, T, pill), this.layoutToggle(e)),
+          this.dayBar(e, NX),
+          ...(kind === 'today' || (kind === 'next' && NX) ? [
+          e('div', { key: 'sb', style: { display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 } }, this.searchBox(e, P, T, pill), this.layoutToggle(e)),
           this.newBox(e, P, T),
           this.heldBox(e, P),
-          this.idleBox(e),
-          this.ui.layout === 'list' ? this.listView(e, P, T, B, pill, col) : this.board(e, P, T, B, pill, col),
-          this.cxList(e, P), this.fuPopup(e), this.idlePopup(e), this.alertTicker(e)),
+          P.day ? null : this.idleBox(e),
+          e('div', { key: 'bd' + (P.day || '') }, this.ui.layout === 'list' ? this.listView(e, P, T, B, pill, col) : this.board(e, P, T, B, pill, col)),
+          this.cxList(e, P)] : kind === 'next' ? [e('p', { key: 'nn', style: { margin: '10px 0', font: SANS, color: C.muted } }, 'Plan besok muncul di sini begitu ada dispatcher yang membuka IDS.')] : [this.histView(e, Pt, NX, J)]),
+           this.fuPopup(e), this.idlePopup(e), this.alertTicker(e)),
         note: 'Click a team name to rename it. Within a route: started jobs, urgent VIP, then highest score first (equal scores: nearest stop), non-urgent VIP, then customers who did not answer. A planned lunch of ' + cfg.lunchMin + ' min, ' + dh(cfg.lunchAt - cfg.start) + ' after each team\u2019s shift start, is included in every ETA. Setting a job to Cancelled removes it from the plan (no team, ETA or map pin) and recalculates every route at once; it can be restored from the Cancelled WO list under the board. Setting a job to No answer moves it to the end of its team; Confirmed moves it back ahead of the unanswered jobs. Drag a card to reorder a route at any time. Drag a card to reorder a route, move it to another team or defer it to H+1; on touch screens use the arrows and the Move to list. Jobs on the way, checked in or checked out are locked (In Progress in the data is shown but not locked). Pending orders (rescheduled by dispatch) always start in H+1. Search a CID, User ID or WO number that is not on the board to see why it was left out, and add it by hand when needed. When a job is set to Checked out, type the real check-out time (hh:mm): the finish, the ETAs after it and the team\u2019s working time use the real time, and the plan is recalculated at once (every job stays in its team and order; a team that finishes early takes extra work from H+1 at the end of its route). A job checked in or on the way that runs past its projected finish pushes the next ETAs back automatically. Drive times marked "est." are straight-line estimates. The plan is shared: every screen that opens IDS shows the same board, and changes appear on the others within about 10 seconds.',
       }),
       host.card('Dispatcher change log', { span: 12, meta: this.type + ' · latest first', body: this.logView(e) }),
@@ -2948,6 +3268,7 @@ class Dispatch {
       if (ms && now >= this.massAt(P, ti, ms).at) return { label: 'Waiting · mass outage', tone: 'bad', t: 'team on a mass outage until ' + hm(this.massAt(P, ti, ms).end), rank: 2 };
       if (br && now >= br.at) return { label: 'Waiting · team break', tone: 'warn', t: 'team back ' + hm(br.end != null ? br.end : br.at + this.evDur(br)), rank: 2 };
     }
+    if (this.future(P)) return { label: 'Scheduled', tone: null, t: r ? 'ETA ' + hm(r.arr) : '', rank: 2 };
     if (r && r.arr < now - 15) return { label: 'Scheduled · late', tone: 'warn', t: 'ETA ' + hm(r.arr) + ' passed, no check-in', rank: 2 };
     return { label: 'Scheduled', tone: null, t: r ? 'ETA in ' + dh(Math.max(0, r.arr - now)) : '', rank: 2 };
   }
@@ -3000,7 +3321,7 @@ class Dispatch {
     return cids.slice(0, 6).map(c => this.diag(c));
   }
   diag(cid) {
-    const x = this._ctx, m = x.m, cfg = this.st.cfg, J = this._J, ix = this.cidIndex(m);
+    const x = this._ctx, m = x.m, cfg = this.st.cfg, J = this._Jt || this._J, ix = this.cidIndex(m);
     const woBy = (m.woBy && m.woBy[this.type]) || new Map(), w = woBy.get(cid), i = ix.has(cid) ? ix.get(cid) : null;
     const out = { cid, w, i, uid: i != null ? m.uid[i] || '' : '', name: i != null ? m.name[i] || '' : '', reasons: [], can: false };
     const when = t => { const d = new Date(t); return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
@@ -3087,7 +3408,7 @@ class Dispatch {
     this.meta(key).force = f; this._jobs = null;
     const J = this._J = this.jobs(x.m, x.bi), j = J.by.get(key);
     if (P && j && !P.teams.some(t => t.includes(key)) && !P.next.includes(key)) {
-      if (j.pend || j.noLoc) { P.next.push(key); P.why[key] = j.pend ? 'pending' : 'manual'; }
+      if (this.aside(P, j)) { P.next.push(key); P.why[key] = j.pend ? 'pending' : 'manual'; }
       else if (!this.place(P, j, x.B)) { P.next.push(key); P.why[key] = 'internal'; }
     }
     const where = !P || !j ? '' : P.next.includes(key) ? 'H+1' : this.tn(P.teams.findIndex(t => t.includes(key)));
@@ -3322,7 +3643,7 @@ class Dispatch {
     const note = (text, tone) => ({ kpis: [], cards: [host.card(this.type + ' arrivals board', { span: 12, body: e('p', { style: { margin: 0, font: "400 13px/1.6 'Inter',system-ui,sans-serif", color: tone || C.muted } }, text) })] });
     if (this.api && !this.sh.ready) { this.shPoll(true); return note('Loading the shared ' + this.type + ' plan…'); }
     if (ctx.dataProblem) return note('The work-order files could not be read on this screen. ' + ctx.dataProblem, C.bad);
-    const J = this._J = this.jobs(m, bi), BS = this._BS = this.bases(m, bi, J), B = BS[0];
+    const J = this._J = this._Jt = this.jobs(m, bi), BS = this._BS = this.bases(m, bi, J), B = BS[0];
     this.ensureRoad(J, B);
     this._devs = ctx.devices || null; this._arr = ctx.arrivals || {};
     const P0 = this.st.plans[name], today = this.today();
@@ -3518,7 +3839,7 @@ class Dispatch {
         e('div', { key: 'nt', style: { marginTop: 4, display: 'flex' } }, this.noteBox(e, j, 'list'))], { minWidth: 190, maxWidth: 250 }),
       td('jb', [e('div', { key: 'c' }, j.cat), e('div', { key: 'd', style: { font: MONO, color: C.muted } }, nf1(this.dur(j) / 60).replace('.0', '') + ' h')], { minWidth: 80 }),
       td('pr', e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4 } },
-        this.newBadge(e, P, j),
+        this.newBadge(e, P, j), this.overBadge(e, P, j),
         e('span', { key: 'u', title: ug.tip, style: { padding: '1px 7px', borderRadius: 3, background: ug.c, color: '#FFFFFF', font: "600 10.5px 'Inter',system-ui,sans-serif", whiteSpace: 'nowrap' } }, ug.label),
         pill(j.tier, j.tier === 'VIP' ? 'vip' : j.tier === 'Highest' || j.tier === 'High' ? 'acc' : null, 't'),
         e('span', { key: 's', style: { font: MONO, color: C.ink } }, fmtN(this.score(j))))),
@@ -3563,8 +3884,8 @@ class Dispatch {
     const search = e('input', { key: 'nq', type: 'search', value: this.ui.nextQ || '', placeholder: 'Find WO, CID, UID, name…', 'aria-label': 'Find a deferred job',
       onChange: ev => { this.ui.nextQ = ev.target.value; this.onChange(); },
       style: { width: '100%', boxSizing: 'border-box', padding: '5px 8px', border: '1px solid ' + C.warnLine, borderRadius: 3, background: C.white, color: C.ink, font: SANS, outline: 'none' } });
-    const nextCol = this.column(e, 'next', 'Defer to H+1', '#D9480F', [
-        e('span', { key: 'nx', style: { font: SANS, color: C.warn } }, 'Internal reasons add aging +' + AGING + ' tomorrow. Customer requests do not.'),
+    const nextCol = this.column(e, 'next', P.day ? 'Belum masuk team' : 'Defer to H+1', '#D9480F', [
+        P.day ? e('span', { key: 'nx', style: { font: SANS, color: C.warn } }, 'Pending dengan tanggal lain, tanpa lokasi, atau tidak muat di jam kerja besok.') : e('span', { key: 'nx', style: { font: SANS, color: C.warn } }, 'Internal reasons add aging +' + AGING + ' tomorrow. Customer requests do not.'),
         e('span', { key: 'nx2', style: { font: SANS, color: C.muted } }, 'Drag a card by its ⠿ handle into any team, or use Move to.'),
         search],
       pill((q ? found.length + ' of ' : '') + P.next.length + ' jobs', 'warn'),
@@ -3595,6 +3916,7 @@ class Dispatch {
         '· Working area: ' + w.name + ' (' + w.n + '/' + w.total + ' WO' + (w.others.length ? ', +' + w.others.length + ' area' : '') + ')') : null)(this.workArea(P, n)));
   }
   evRow(e, P, n) {
+    if (P.day) return null;
     const L = this.evList(P, n), br = this.activeEv(P, n, 'break'), pr = this.activeEv(P, n, 'problem');
     const b = (k, label, on, fn) => e('button', { key: k, type: 'button', onClick: fn, style: { padding: '2px 8px', border: '1px solid ' + (on ? C.bad : C.line), borderRadius: 3, background: on ? C.badBg : C.white, color: on ? C.bad : C.ink, font: SANS, fontSize: 11.5, cursor: 'pointer' } }, label);
     const open = !this.readOnly && this.ui.brkFor === n, err = (this.ui.brkErr || {})[n], len = Math.max(5, +this.st.cfg.breakEst || 60);
@@ -3715,6 +4037,7 @@ class Dispatch {
     if (mt.fuBy && mt.fuBy.day === this.today()) chips.push(pill('Follow-up: ' + mt.fuBy.agent + ' ' + hm(mt.fuBy.at), 'warn', 'fu'));
     if (P.manual[j.key]) chips.push(pill('Manual', null, 'm'));
     const nb = this.newBadge(e, P, j); if (nb) chips.unshift(nb);
+    const ob = this.overBadge(e, P, j); if (ob) chips.unshift(ob);
     const fd = t => t ? new Date(t).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : 'no date';
     const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' }); };
     return e('div', { key: j.key, id: 'ids-wo-' + this.type + '-' + j.key, style: { display: 'flex', flexDirection: 'column', borderRadius: 4, outline: this.ui.hl === j.key ? '3px solid ' + C.acc : 'none', outlineOffset: 2, marginBottom: this.ui.hl === j.key ? 4 : 0 } },
@@ -3971,9 +4294,21 @@ class Dispatch {
   draftKey() { return 'gx.ids.' + this.type + '.draft2'; }
   openSettings() {
     const kept = store.load(this.draftKey());
-    if (kept && kept.draft && kept.base) { this.ui.draft = kept.draft; this.ui.base = kept.base; }
-    else {
+    if (kept && kept.draft && kept.base) {
+      this.ui.draft = kept.draft; this.ui.base = kept.base;
+      const P = this.own(); if (P) {   // names and technicians of the plan on screen; unsaved ones only stay for that same day
+        const d = this.ui.draft, b = JSON.parse(this.ui.base), same = kept.day === P.date, n = Math.max(1, Math.round(+d.teams || 1), this.teamCount());
+        ['draft', 'base'].forEach(w0 => { const o = w0 === 'draft' ? d : b; o.names = (o.names || []).slice(); o.crew = (o.crew || []).slice(); });
+        for (let i = 0; i < n; i++) {
+          const nmCh = same && String(d.names[i] || '') !== String(b.names[i] || ''), gxCh = same && String((d.crew[i] || {}).gx || '') !== String((b.crew[i] || {}).gx || ''), c = this.crew(i);
+          b.names[i] = this.planNames()[i] || ''; if (!nmCh) d.names[i] = b.names[i];
+          b.crew[i] = { ...(b.crew[i] || {}), gx: c.gx, gxd: c.gxd, gxn: c.gxn }; if (!gxCh) d.crew[i] = { ...(d.crew[i] || {}), gx: c.gx, gxd: c.gxd, gxn: c.gxn };
+        }
+        this.ui.base = JSON.stringify(b);
+      }
+    } else {
       this.ui.draft = JSON.parse(JSON.stringify(this.st.cfg));
+      if (this.own()) { this.ui.draft.names = this.planNames().slice(); this.ui.draft.crew = JSON.parse(JSON.stringify(this.crewAll())); }
       // The panel fills in the hub list of the branch on display; do it before taking the base, so it is not a change.
       if (this._ctx && this._ctx.name) this.draftBases(this.ui.draft, this._ctx.name);
       this.draftTypes(this.ui.draft);
@@ -3987,7 +4322,7 @@ class Dispatch {
   }
   keepDraft() {
     if (!this.ui.draft) return;
-    if (this.draftDirty()) store.save(this.draftKey(), { draft: this.ui.draft, base: this.ui.base, at: Date.now() });
+    if (this.draftDirty()) store.save(this.draftKey(), { draft: this.ui.draft, base: this.ui.base, at: Date.now(), day: (this.own() || {}).date || '' });
     else store.save(this.draftKey(), null);
   }
   discardSettings() { store.save(this.draftKey(), null); this.ui.settings = false; this.ui.draft = null; this.ui.base = null; this.onChange(); }
@@ -4010,21 +4345,21 @@ class Dispatch {
   saveDetails() {
     const d = this.ui.draft; if (!d || this.readOnly) return;
     const c = this.st.cfg, n = Math.max(1, Math.round(+d.teams || 1), this.teamCount()), pick = this.detailPick(d, n);
-    const names = (c.names || []).slice(), crew = (c.crew || []).slice();
+    const O = this.own(), names = this.planNames().slice(), crew = (O ? this.crewAll() : c.crew || []).slice(), raw = (c.crew || []).slice();
     const base = JSON.parse(this.ui.base || '{}'), bNames = (base.names || []).slice(), bCrew = (base.crew || []).slice(), bPick = this.detailPick(base, n);
     let gxCh = false;
     const day = this.today(), plans = Object.values(this.st.plans || {}).filter(P => P && P.date === day);
     for (let i = 0; i < n; i++) {
       // Only what this person changed is written, so a tracker tagged automatically meanwhile is not undone.
       if (pick.names[i] !== bPick.names[i]) {
-        names[i] = pick.names[i].slice(0, 40); bNames[i] = (d.names || [])[i];
+        names[i] = pick.names[i].slice(0, 40); if (O) this.putNm(O, i, names[i]); bNames[i] = (d.names || [])[i];
         // A new or emptied name also sets its technicians, unless they were chosen by hand here.
         if (pick.gx[i] === bPick.gx[i]) { const g = this.nameLinks(i, names[i], crew); if (g != null) { pick.gx[i] = g; const dc = (d.crew || []).slice(); dc[i] = { ...(dc[i] || {}), gx: g }; d.crew = dc; } }
       }
-      if (pick.gx[i] !== bPick.gx[i]) { crew[i] = { ...(crew[i] || {}), gx: pick.gx[i].slice(0, 600), gxd: day }; bCrew[i] = { ...(bCrew[i] || {}), gx: ((d.crew || [])[i] || {}).gx }; gxCh = true; }
+      if (pick.gx[i] !== bPick.gx[i]) { crew[i] = { ...(crew[i] || {}), gx: pick.gx[i].slice(0, 600), gxd: O ? O.date : day }; if (O) this.putTx(O, i, { gx: crew[i].gx, gxd: O.date }); bCrew[i] = { ...(bCrew[i] || {}), gx: ((d.crew || [])[i] || {}).gx }; gxCh = true; }
       if (pick.apps[i] !== bPick.apps[i]) {
-        const was = String((crew[i] || {}).app || '');
-        crew[i] = { ...(crew[i] || {}), app: pick.apps[i] };
+        const was = String((raw[i] || {}).app || '');
+        crew[i] = { ...(crew[i] || {}), app: pick.apps[i] }; raw[i] = { ...(raw[i] || {}), app: pick.apps[i] };
         bCrew[i] = { ...(bCrew[i] || {}), app: ((d.crew || [])[i] || {}).app };
         // A hand correction of an automatic tag keeps this team and both trackers as set by hand for the rest of the day.
         plans.forEach(P => {
@@ -4036,7 +4371,7 @@ class Dispatch {
         });
       }
     }
-    c.names = names; c.crew = crew;
+    if (O) c.crew = raw; else { c.names = names; c.crew = crew; }
     base.names = bNames; base.crew = bCrew; this.ui.base = JSON.stringify(base);
     this.keepDraft(); this.ui.saveAt = Date.now();
     if (gxCh) return this.changed('Team details saved, teknisi GX One diperbarui. Penugasan baru di GX One masuk ke team-nya.');
@@ -4048,13 +4383,14 @@ class Dispatch {
   saveSettings() {
     const d = this.ui.draft; if (!d) return;
     if (!this.canPlan()) { this.ui.saveMsg = 'Only an admin can change the planning setup.'; return this.onChange(); }
+    if (this.own() && this.detailsDirty()) this.saveDetails();
     const base = JSON.parse(this.ui.base || '{}'), out = JSON.parse(JSON.stringify(this.st.cfg));
     Object.keys(d).forEach(k => { if (JSON.stringify(d[k]) !== JSON.stringify(base[k])) out[k] = d[k]; });
     const nNew = Math.max(1, Math.min(60, Math.round(+d.teams || 1))), today = this.today();
     const busy = [];
     Object.keys(this.st.plans).forEach(name => {
       const P = this.st.plans[name];
-      if (!P || !Array.isArray(P.teams) || P.date < today) return;
+      if (!P || !Array.isArray(P.teams) || P.date < today || P.day) return;
       P.teams.forEach((t, i) => { if (i >= nNew && t.length) busy.push((name !== (this._ctx && this._ctx.name) ? name + ' ' : '') + this.tn(i) + ' (' + t.length + ' WO)'); });
     });
     if (busy.length) { this.ui.saveMsg = 'Not saved: ' + busy.join(', ') + ' still ' + (busy.length > 1 ? 'have' : 'has') + ' work. Move those WO to another team or H+1 first, then lower the number of teams.'; return this.onChange(); }
@@ -4091,8 +4427,8 @@ class Dispatch {
       zTour: clean(d.zTour, 1, 4, DEF.zTour), zDense: clean(d.zDense, 1, 4, DEF.zDense), zMid: clean(d.zMid, 1, 4, DEF.zMid), zOpen: clean(d.zOpen, 1, 4, DEF.zOpen), tR: clean(d.tR, 0.5, 10, DEF.tR),
       maxHop: clean(d.maxHop, 5, 180, DEF.maxHop), ring: Math.round(clean(d.ring, 0, 5, DEF.ring)), ring2: Math.round(clean(d.ring2, 0, 8, DEF.ring2)), hop2: clean(d.hop2, 5, 240, DEF.hop2), homeDetour: clean(d.homeDetour, 0, 120, DEF.homeDetour), nearM: Math.round(clean(d.nearM, 0, 3000, DEF.nearM)), nearDelay: clean(d.nearDelay, 0, 240, DEF.nearDelay), ciM: Math.round(clean(d.ciM, 0, 500, DEF.ciM)), coM: Math.round(clean(d.coM, 0, 2000, DEF.coM)), coKmh: clean(d.coKmh, 3, 60, DEF.coKmh), coMin: clean(d.coMin, 0, 240, DEF.coMin), coBack: clean(d.coBack, 0, 480, DEF.coBack), idleOn: d.idleOn !== false, idleStop: clean(d.idleStop, 10, 240, DEF.idleStop), idleHub: clean(d.idleHub, 5, 240, DEF.idleHub), idleHubLeft: clean(d.idleHubLeft, 0, 480, DEF.idleHubLeft), idleLong: clean(d.idleLong, 10, 480, DEF.idleLong), idleHubM: clean(d.idleHubM, 50, 2000, DEF.idleHubM),
       start: d.start, end: Math.max(d.start + 60, d.end), lastBefore: clean(d.lastBefore, 0, 480, DEF.lastBefore), maxAge: Math.round(clean(d.maxAge, 0, 3650, DEF.maxAge)),
-      blocked: d.blocked === true || d.blocked === 'intracity' ? d.blocked : false, prog: !!d.prog, bases: { ...d.bases }, names: (d.names || c.names || []).map(x => String(x == null ? '' : x).trim().slice(0, 40)),
-      crew: (d.crew || []).map(x => x ? { base: Math.max(0, Math.round(+x.base || 0)), start: isFinite(x.start) && x.start !== '' ? +x.start : undefined, end: isFinite(x.end) && x.end !== '' && x.end !== null ? +x.end : undefined, app: x.app || '', gx: x.gx || '', gxd: x.gxd || '', gxn: x.gxn || '' } : null),
+      blocked: d.blocked === true || d.blocked === 'intracity' ? d.blocked : false, prog: !!d.prog, bases: { ...d.bases }, names: ((this.own() ? c.names : d.names) || c.names || []).map(x => String(x == null ? '' : x).trim().slice(0, 40)),
+      crew: (d.crew || []).map((x, q) => x && this.own() ? { ...x, gx: '', gxd: '', gxn: '', ...(({ gx, gxd, gxn }) => ({ gx: gx || '', gxd: gxd || '', gxn: gxn || '' }))((c.crew || [])[q] || {}) } : x).map(x => x ? { base: Math.max(0, Math.round(+x.base || 0)), start: isFinite(x.start) && x.start !== '' ? +x.start : undefined, end: isFinite(x.end) && x.end !== '' && x.end !== null ? +x.end : undefined, app: x.app || '', gx: x.gx || '', gxd: x.gxd || '', gxn: x.gxn || '' } : null),
       breakEst: clean(d.breakEst, 5, 240, DEF.breakEst), probEst: clean(d.probEst, 5, 480, DEF.probEst), massH: clean(d.massH, 0.5, 12, DEF.massH), massM: Math.round(clean(d.massM, 0, 2000, DEF.massM)),
       gridMin: Math.round(clean(d.gridMin, 0, 50, DEF.gridMin)), floatPct: clean(d.floatPct, 0, 50, DEF.floatPct),
       lunchAt: clean(d.lunchAt, 0, 1439, DEF.lunchAt), lunchMin: clean(d.lunchMin, 0, 180, DEF.lunchMin), slaB0: clean(d.slaB0, 0, 5000, DEF.slaB0), slaBd: clean(d.slaBd, 0, 5000, DEF.slaBd),
@@ -4107,7 +4443,7 @@ class Dispatch {
       const J = this._J = this.jobs(m, bi), BS = this._BS = this.bases(m, bi, J), B = BS[0], P = this.st.plans[m.branches[bi]];
       this.ensureRoad(J, B);
       if (P && replan) { this.autoPlan(P, J, B, true); P.prov = c.roadOn && this.road.busy(); }
-      else Object.values(this.st.plans).forEach(p => this.syncTeams(p));
+      else Object.values(this.st.plans).forEach(p => { if (!p.day) this.syncTeams(p); });
       this.changed(replan ? 'Settings saved and the plan was re-run (cell ' + c.gridKm + ' km, ' + c.teams + ' teams, busy cell >' + c.gridMin + ' WO, ' + c.floatPct + '% floaters).' : 'Settings saved. The schedule was not changed: teams and order stay as arranged. Press Re-plan only to rebuild the whole schedule with these settings.');
     } catch (err) {
       console.error('IDS re-plan failed', err);
@@ -4126,7 +4462,7 @@ class Dispatch {
   }
   layer() {
     const x = this._ctx; if (!x || !this._J || !x.P || !this._cells) return null;
-    const k = this.type + '|' + this.ver + '|' + this.road.ver + '|' + x.name + '|' + this._J.list.length + '|' + [...this.ui.hidden].join(',') + '|' + this.ui.hideNext + '|' + Math.floor(this.nowMin() / 5);
+    const k = this.type + '|' + this.ver + '|' + this.road.ver + '|' + (x.pkey || x.name) + '|' + this._J.list.length + '|' + [...this.ui.hidden].join(',') + '|' + this.ui.hideNext + '|' + Math.floor(this.nowMin() / 5);
     if (this._layer && this._layer.key === k) return this._layer;
     const J = this._J, P = x.P, cfg = this.st.cfg;
     const stTxt = j => { const mt = this.st.meta[j.key] || {}; return [mt.stat && mt.stat !== 'none' ? STAT[mt.stat] : '', mt.conf && mt.conf !== 'none' ? CONF[mt.conf] : ''].filter(Boolean).join(' · '); };

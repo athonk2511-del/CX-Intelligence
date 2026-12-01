@@ -75,7 +75,7 @@ Tombol **Cek langsung di GX One** muncul di kotak pencarian IDS (mode `compare` 
 
 - Check-in dan check-out tetap dari tracker (atau dispatcher). GX One hanya mencocokkan: kartu menampilkan **sesuai** atau **belum sesuai**, setelah jeda 10 menit. Berlaku di mode `compare` dan `live`.
 - Yang belum sesuai terdaftar di panel **VALIDASI GX ONE**. Posisi WO di rute tidak berubah.
-- Check-out kemarin yang belum Checked Out atau Closed di GX One (mode `live`): kartu **TERTAHAN** tetap di urutan team yang sama, tanpa ETA dan durasi, dan tidak ikut Re-plan. Kartu hilang sendiri setelah GX One Checked Out atau Closed. Kalau ternyata tracker salah, klik **Kembalikan ke plan**.
+- Check-out kemarin yang belum Checked Out atau Closed di GX One (mode `live`) terdaftar di panel **WO TERTAHAN** dan tidak direncanakan ulang. Hilang sendiri setelah GX One Checked Out atau Closed. Kalau ternyata tracker salah, klik **Masukkan ke IDS**.
 
 ## Teknisi yang ditugaskan di GX One
 
