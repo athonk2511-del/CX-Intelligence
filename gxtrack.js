@@ -1,4 +1,4 @@
-// VERSI: LIVE7 (2026-12-01)
+// VERSI: LIVE17 (2026-12-01)
 // GlobalXtreme BI — field technician tracking. Reads a Traccar server (REST + WebSocket)
 // or, in demo mode, simulates technicians driving to real customer locations.
 const KEY = 'gx.traccar.v1';
@@ -129,12 +129,12 @@ class Demo {
 }
 
 /* ---------- GX One tracker ----------
-   Rows [employee id, name, lat, lng, time, speed, battery, office] as devices. Without a speed from the tracker it is
+   Rows [employee id, name, lat, lng, time, speed, battery, office, phone model, charging] as devices. Without a speed from the tracker it is
    worked out from the previous position; until there is one the technician counts as moving (20 km/h), so a first
    position near a customer is never taken for a visit. */
 export function gxDevices(rows, prev) {
   const was = new Map((prev || []).map(d => [d.uniqueId, d]));
-  return rows.map(([emp, name, lat, lng, t, speed, battery, office]) => {
+  return rows.map(([emp, name, lat, lng, t, speed, battery, office, model, charging]) => {
     if (lat == null || lng == null) return { id: 'gx:' + emp, uniqueId: emp, name, src: 'gxone', last: null, lat: null, lng: null, speed: 0, battery: null, branch: office };
     const p = was.get(emp);
     let v = speed;
@@ -142,7 +142,7 @@ export function gxDevices(rows, prev) {
       if (p && p.last === t) v = p.speed;
       else { const dt = p && p.last && p.lat != null ? (t - p.last) / 1000 : 0; v = dt >= 5 && dt <= 900 ? dist(p.lat, p.lng, lat, lng) / dt * 3.6 : 20; }
     }
-    return { id: 'gx:' + emp, uniqueId: emp, name, src: 'gxone', last: t, lat, lng, speed: Math.round(v * 10) / 10, battery: battery == null ? null : Math.round(battery), branch: office };
+    return { id: 'gx:' + emp, uniqueId: emp, name, src: 'gxone', last: t, lat, lng, speed: Math.round(v * 10) / 10, battery: battery == null ? null : Math.round(battery), model: model || '', charging: typeof charging === 'boolean' ? charging : null, branch: office };
   });
 }
 

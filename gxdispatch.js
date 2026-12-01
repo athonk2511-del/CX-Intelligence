@@ -1,4 +1,4 @@
-// VERSI: LIVE16 (2026-12-01)
+// VERSI: LIVE17 (2026-12-01)
 // GlobalXtreme BI — IDS (Intelligence Dispatch System). One instance per work-order type: WWR and WCM run as separate pages.
 // Grid first: open jobs (latest WO per CID, still open) are grouped into fixed grid cells. A busy cell (more than gridMin WO)
 // gets its own anchor team, busy cells ranked by their total job score, then as many teams as it needs. A share of the teams
@@ -824,11 +824,23 @@ class Dispatch {
     const L = [...cnt.entries()].sort((x, y) => y[1].n - x[1].n || x[1].pos - y[1].pos);
     return { name: L[0][0], n: L[0][1].n, total: ids.length, others: L.slice(1).map(([a, c]) => a + ' ' + c.n) };
   }
-  // Live technicians for the IDS map: hidden teams and the "Live technicians" switch apply; team name in the label.
+  // Live technicians for the IDS map: hidden teams and the "Live technicians" switch apply. Only technicians of this work-order
+  // type and branch (2026-12-01): the trackers of its teams, and technicians GX One gave one of its WO for today.
   mapDevices(list) {
-    if (this.ui.hideTech || (this._ctx && this._ctx.P && this._ctx.P.day)) return [];
-    return (list || []).map(d => ({ d, t: this.teamOfDevice(d) })).filter(x => x.t < 0 || !this.ui.hidden.has(x.t))
-      .map(x => x.t < 0 ? x.d : { ...x.d, name: this.tn(x.t) + ' · ' + x.d.name, tag: this.tn(x.t), fill: this.pal[x.t % this.pal.length] });
+    const x = this._ctx || {}, P = x.P, J = this._Jt || this._J;
+    if (this.ui.hideTech || (P && P.day)) return [];
+    const demo = !this.devs(), ids = new Set(), names = new Set(), put = l => { if (l.id) ids.add(l.id); else if (l.name) names.add(techKey(l.name)); };
+    if (!demo && (!P || !J)) return [];
+    if (!demo) J.list.forEach(j => {
+      if (!this.techFor(P, j)) return;
+      put({ name: j.tech, id: String(j.techId || '').trim().toLowerCase() });
+      String(j.mates || '').split(',').forEach(y => { if (y.trim() && y.trim() !== '-') put(linkOf(y)); });
+    });
+    const gets = d => ids.has(String(d.uniqueId || '').trim().toLowerCase()) || names.has(techKey(d.name));
+    const works = t => t < P.teams.length && (P.teams[t].length > 0 || !((P.tx || [])[t] || {}).auto);
+    return (list || []).map(d => ({ d, t: this.teamOfDevice(d) }))
+      .filter(v => (demo || (v.t >= 0 && works(v.t)) || (d => d.src === 'gxone' && gets(d))(v.d)) && (v.t < 0 || !this.ui.hidden.has(v.t)))
+      .map(v => v.t < 0 ? v.d : { ...v.d, tag: this.tn(v.t), fill: this.pal[v.t % this.pal.length] });
   }
 
   /* ---------- shared plan (Apps Script) ----------
@@ -3300,7 +3312,7 @@ class Dispatch {
               btn('vn', 'No teams', () => { T.forEach((t, n) => this.ui.hidden.add(n)); this.saveHidden(); }),
               e('span', { key: 'sep', style: { width: 1, height: 18, background: C.line } }),
               tick('vh', !this.ui.hideNext, () => { this.ui.hideNext = !this.ui.hideNext; this.saveHidden(); }, 'H+1 jobs'),
-              tick('vt', !this.ui.hideTech, () => { this.ui.hideTech = !this.ui.hideTech; this.saveHidden(); }, 'Live technicians'),
+              tick('vt', !this.ui.hideTech, () => { this.ui.hideTech = !this.ui.hideTech; this.saveHidden(); }, 'Teknisi ' + this.type),
               btn('vx', 'Hide list ▴', () => { this.ui.mapOpen = false; this.saveHidden(); }))) : null,
         ], 'vis');
       })(),

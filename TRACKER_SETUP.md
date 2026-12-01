@@ -7,7 +7,7 @@ Traccar tetap dipakai sampai `GX_TRACK_SOURCE` diisi `gxone`. Pengaturan Traccar
 ## 1. Pasang
 
 1. Upload isi zip ke repo (dan server dashboard).
-2. Apps Script: **+ → Script**, nama `track`, tempel isi `apps-script/track.gs`. Ganti isi `Roles.gs` dan `WO.gs` dengan versi terbaru. Baris pertama tiap file menyebut versinya: `WO.gs` LIVE6, `Roles.gs` LIVE13, `track.gs` LIVE13.
+2. Apps Script: **+ → Script**, nama `track`, tempel isi `apps-script/track.gs`. Ganti isi `Roles.gs` dan `WO.gs` dengan versi terbaru. Baris pertama tiap file menyebut versinya: `WO.gs` LIVE6, `Roles.gs` LIVE13, `track.gs` LIVE17.
 3. Pilih file **track**, fungsi **gxTrackTest** → **Run**. Salin seluruh log. Log tidak memuat nama, employee ID, atau koordinat.
 4. **Jangan lanjut ke langkah 2 sebelum log diperiksa.**
 
@@ -44,7 +44,7 @@ Nama dengan kurang dari 3 huruf, nama yang cocok ke beberapa orang, dan teknisi 
 - Team punya tracker lewat teknisi yang dihubungkan. Pemasangan tracker otomatis (AUTO) mati, karena HP melekat pada teknisi.
 - Kalau API tidak mengirim kecepatan, IDS menghitungnya dari dua posisi terakhir. Posisi pertama dianggap masih bergerak, supaya teknisi yang lewat tidak langsung check-in.
 - Posisi yang lebih tua dari 10 menit tidak dipakai untuk auto check-in / check-out, sama seperti sebelumnya. Interval pengiriman aplikasi sebaiknya paling lama 2 menit.
-- Lokasi hanya dikirim ke layar untuk teknisi yang punya WO aktif di GX One atau dihubungkan ke team. Yang lain hanya namanya, untuk daftar pilihan. Device ID tidak pernah dikirim.
+- Lokasi hanya dikirim ke layar untuk teknisi yang punya WO aktif di GX One atau dihubungkan ke team. Yang lain hanya namanya, untuk daftar pilihan. Device ID tidak pernah dikirim; jenis device, baterai, dan status charge dikirim untuk info di peta.
 - Teknisi dengan `trackingEnabled` = false tidak ditampilkan.
 - Kalau GX One tidak bisa dibaca tiga kali berturut-turut, IDS menampilkan **GX One tracker not reachable**, dan auto check-in serta alarm berhenti sampai pulih.
 
@@ -53,7 +53,7 @@ Nama dengan kurang dari 3 huruf, nama yang cocok ke beberapa orang, dan teknisi 
 | Property | Contoh | Fungsi |
 | --- | --- | --- |
 | `GX_TRACK_SOURCE` | `gxone` | Mengaktifkan tracker GX One |
-| `GX_TRACK_MAP` | `{"time":"lastSeen"}` | Nama field berbeda. Kunci: emp, name, lat, lng, time, speed, battery, office, on |
+| `GX_TRACK_MAP` | `{"time":"lastSeen"}` | Nama field berbeda. Kunci: emp, name, lat, lng, time, speed, battery, model, charge, office, on |
 | `GX_TRACK_QUERY` | `companyOfficeIds=1` | Filter tambahan daftar posisi |
 
 ## Jam tiba sebagai pembanding check-in

@@ -1,4 +1,4 @@
-/* VERSI: LIVE13 (2026-12-01) */
+/* VERSI: LIVE17 (2026-12-01) */
 /* CX Intelligence — technician positions from the GX One tracker for the IDS, instead of Traccar.
  *
  * Add this file to the proxy project (+ → Script, name it "track"). It uses gxWoCall_ and GX_WO_TOKEN of wo.gs.
@@ -17,6 +17,7 @@ const GX_TRK_PATHS = {
   lat: ['latitude', 'lat'], lng: ['longitude', 'lng', 'long', 'lon'],
   time: ['trackedAt', 'recordedAt', 'locatedAt', 'capturedAt', 'lastSeenAt', 'lastLocationAt', 'lastTrackedAt', 'lastUpdatedAt', 'trackingAt', 'timestamp', 'time', 'date', 'updatedAt', 'createdAt'],
   speed: ['speed', 'velocity'], battery: ['batteryLevel', 'battery', 'batteryPercentage'], acc: ['accuracy', 'horizontalAccuracy'],
+  model: ['deviceModel', 'device.model', 'phoneModel'], charge: ['isCharging', 'charging'],
   jobs: ['activeWorkOrderCount'], came: ['arrivedCount'],
   office: ['companyOffice', 'employee.companyOffice', 'technician.companyOffice', 'branchOffice', 'branch'],
   on: ['trackingEnabled', 'isTrackingEnabled', 'setting.trackingEnabled'],
@@ -57,7 +58,7 @@ function gxTrkTime_(o, spot, map) {
   return NaN;
 }
 // Newest usable position per technician: [employee id, name, lat, lng, time ms, speed km/h or null, battery or null, office,
-// has work (open work orders or an arrival today), number of arrivals].
+// has work (open work orders or an arrival today), number of arrivals, phone model, charging (true, false or null)].
 function gxTrkNormalize_(raw, map, now) {
   const by = {}, bad = { emp: 0, xy: 0, time: 0, future: 0, off: 0 };
   raw.forEach(function (o) {
@@ -71,8 +72,14 @@ function gxTrkNormalize_(raw, map, now) {
     if (t > now + 5 * 60000) { bad.future++; return; }
     if (by[emp] && by[emp][4] >= t) return;
     const num = function (k) { const s = gxTrkPick_(spot, k, map) || gxTrkPick_(o, k, map); return s !== '' && isFinite(+s) ? +s : null; };
-    by[emp] = [emp, gxTrkPick_(o, 'name', map) || emp, xy[0], xy[1], t, num('speed'), num('battery'), gxTrkPick_(o, 'office', map), (num('jobs') || 0) + (num('came') || 0) > 0, num('came') || 0];
+    by[emp] = [emp, gxTrkPick_(o, 'name', map) || emp, xy[0], xy[1], t, num('speed'), num('battery'), gxTrkPick_(o, 'office', map), (num('jobs') || 0) + (num('came') || 0) > 0, num('came') || 0,
+      (gxTrkPick_(spot, 'model', map) || gxTrkPick_(o, 'model', map)).slice(0, 40), { 'true': true, '1': true, 'false': false, '0': false }[(gxTrkPick_(spot, 'charge', map) || gxTrkPick_(o, 'charge', map)).toLowerCase()]];
+    if (by[emp][11] === undefined) by[emp][11] = null;
+    if (by[emp][6] != null && by[emp][6] < 0) by[emp][6] = null;      // unknown on some phones
   });
+  // Battery sent as a fraction (0 to 1) by every phone.
+  const bat = Object.keys(by).map(function (k) { return by[k][6]; }).filter(function (v) { return v != null; });
+  if (bat.length > 2 && Math.max.apply(null, bat) <= 1 && bat.some(function (v) { return v > 0 && v < 1; })) Object.keys(by).forEach(function (k) { if (by[k][6] != null) by[k][6] = Math.round(by[k][6] * 100); });
   const rows = Object.keys(by).sort().map(function (k) { return by[k]; }), issues = [];
   if (!raw.length) issues.push('The tracker answered no technician.');
   else if (!rows.length) issues.push('No usable position: ' + JSON.stringify(bad) + '.');
@@ -82,7 +89,7 @@ function gxTrkNormalize_(raw, map, now) {
 // Only technicians the IDS has a reason to follow keep their position: those with work, and those linked to a team. The
 // others stay as a name in the list of Teams & crew, without a location.
 function gxTrkNeeded_(rows, linked) {
-  return rows.map(function (r) { return r[8] || linked[String(r[0]).toLowerCase()] ? r.slice(0, 8) : [r[0], r[1], null, null, null, null, null, r[7]]; });
+  return rows.map(function (r) { return r[8] || linked[String(r[0]).toLowerCase()] ? r.slice(0, 8).concat([r[10] || '', r[11] == null ? null : r[11]]) : [r[0], r[1], null, null, null, null, null, r[7], '', null]; });
 }
 function gxTrkNames_(raw, map) {
   const by = {};
@@ -222,7 +229,7 @@ function gxTrackTest() {
     L.push('Age of the last position: ' + JSON.stringify(b));
     L.push('With open work (position sent to the IDS): ' + nz.rows.filter(function (r) { return r[8]; }).length + ' of ' + nz.rows.length);
     counts(rows, /^(department|division)\.name$/);
-    L.push('With speed: ' + nz.rows.filter(function (r) { return r[5] != null; }).length + ', with battery: ' + nz.rows.filter(function (r) { return r[6] != null; }).length + ', name differs from employee id: ' + nz.rows.filter(function (r) { return r[1] !== r[0]; }).length);
+    L.push('With speed: ' + nz.rows.filter(function (r) { return r[5] != null; }).length + ', with battery: ' + nz.rows.filter(function (r) { return r[6] != null; }).length + ', with phone model: ' + nz.rows.filter(function (r) { return r[10]; }).length + ', charging: ' + nz.rows.filter(function (r) { return r[11] === true; }).length + ', name differs from employee id: ' + nz.rows.filter(function (r) { return r[1] !== r[0]; }).length);
     const off = {}; nz.rows.forEach(function (r) { const k = r[7] || '(empty)'; off[k] = (off[k] || 0) + 1; }); L.push('Office: ' + JSON.stringify(off));
     counts(rows, /status|state|enabled|type\.code|type\.name$/i);
     L.push(nz.issues.length ? 'PROBLEMS: ' + nz.issues.join(' ') : 'OK: positions can be used.');

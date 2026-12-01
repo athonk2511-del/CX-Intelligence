@@ -1,3 +1,4 @@
+// VERSI: LIVE17 (2026-12-01)
 // GlobalXtreme BI — customer map on OpenStreetMap tiles (Leaflet).
 // Points are painted on one canvas per redraw, so ~100k accounts stay fast.
 const LV = '1.9.4';
@@ -283,12 +284,21 @@ export async function createMap(el, data, opts) {
   let replayM = null, onTech = null, routeKey = null;
   const planLayer = L.layerGroup().addTo(map); let planKey = null;
   const initials = n => String(n || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
-  // A tracker assigned to an IDS team is filled with the team colour and carries the team name as a tag.
+  // A tracker of an IDS team is filled with the team colour. Names and phone details are in the tooltip only.
   const techIcon = (d, sel, colors) => L.divIcon({
-    className: '', iconSize: [30, 30], iconAnchor: [15, 15],
-    html: '<div style="position:relative;width:30px;height:30px;box-sizing:border-box;border-radius:50%;border:3px solid ' + colors[d.state] + ';background:' + (sel ? '#1F1F1D' : d.fill || '#FFFFFF') + ';color:' + (sel || d.fill ? '#FFFFFF' : '#1F1F1D') + ';display:flex;align-items:center;justify-content:center;font:600 10.5px \'IBM Plex Mono\',monospace;box-shadow:0 1px 4px rgba(0,0,0,.35)">' + esc(initials(d.tag || d.name)) +
-      (d.tag ? '<span style="position:absolute;left:30px;top:3px;white-space:nowrap;padding:1px 6px;border-radius:3px;background:#FFFFFF;border:2px solid ' + d.fill + ';color:#1F1F1D;font:600 11px \'IBM Plex Sans\',sans-serif;box-shadow:0 1px 3px rgba(0,0,0,.25)">' + esc(d.tag) + '</span>' : '') + '</div>',
+    className: '', iconSize: [22, 22], iconAnchor: [11, 11],
+    html: '<div style="width:22px;height:22px;box-sizing:border-box;border-radius:50%;border:2px solid ' + colors[d.state] + ';background:' + (sel ? '#1F1F1D' : d.fill || '#FFFFFF') + ';color:' + (sel || d.fill ? '#FFFFFF' : '#1F1F1D') + ';display:flex;align-items:center;justify-content:center;font:700 8.5px/1 \'Inter\',system-ui,sans-serif;box-shadow:0 1px 3px rgba(0,0,0,.35)">' + esc(initials(d.name)) + '</div>',
   });
+  const ago = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 1 ? 'baru saja' : m < 60 ? m + ' menit lalu' : m < 1440 ? Math.floor(m / 60) + ' jam' + (m % 60 ? ' ' + m % 60 + ' menit' : '') + ' lalu' : Math.floor(m / 1440) + ' hari lalu'; };
+  // Tooltip of a technician: name, team, battery and charger, phone, age of the position.
+  const techTip = d => {
+    const low = d.battery != null && d.battery <= 20 && d.charging !== true, L = ['<b>' + esc(d.name) + '</b>' + (d.tag && d.tag !== d.name ? ' · ' + esc(d.tag) : '')];
+    if (d.battery != null) L.push('Baterai ' + (low ? '<b style="color:#C92A2A">' + esc(d.battery) + '%</b>' : esc(d.battery) + '%') + (d.charging === true ? ' · sedang di-charge' : d.charging === false ? ' · tidak di-charge' : ''));
+    else if (d.charging != null) L.push(d.charging ? 'Sedang di-charge' : 'Tidak di-charge');
+    if (d.model) L.push('Device: ' + esc(d.model));
+    if (d.last) L.push('Posisi ' + ago(Date.now() - d.last) + (d.state ? ' · ' + esc(d.state) : ''));
+    return L.join('<br>');
+  };
   // mark: 'done' = checked out (grey, 20 % opacity, green tick); 'revisit' = visited but the customer asks to reschedule.
   const woIcon = (n, color, mark) => {
     const done = mark === 'done', rv = mark === 'revisit';
@@ -330,15 +340,16 @@ export async function createMap(el, data, opts) {
       list.forEach(d => {
         if (d.lat == null) return;
         seen.add(d.id);
-        const sel = o.sel === d.id, sig = d.state + '|' + sel + '|' + (d.tag || '') + '|' + (d.fill || '');
+        const sel = o.sel === d.id, sig = d.state + '|' + sel + '|' + d.name + '|' + (d.fill || '');
         let mk = techMarkers.get(d.id);
         if (!mk) {
           mk = L.marker([d.lat, d.lng], { icon: techIcon(d, sel, o.colors), zIndexOffset: sel ? 2000 : 1000 }).addTo(techLayer);
-          mk.bindTooltip(esc(d.name), { direction: 'top', offset: [0, -16] });
+          mk.bindTooltip(techTip(d), { direction: 'top', offset: [0, -11] });
           mk.on('click', () => onTech && onTech(d.id));
           mk._sig = sig; techMarkers.set(d.id, mk);
         } else {
           mk.setLatLng([d.lat, d.lng]);
+          const tip = techTip(d); if (mk._tip !== tip) { mk.setTooltipContent(tip); mk._tip = tip; }
           if (mk._sig !== sig) { mk.setIcon(techIcon(d, sel, o.colors)); mk.setZIndexOffset(sel ? 2000 : 1000); mk._sig = sig; }
         }
       });

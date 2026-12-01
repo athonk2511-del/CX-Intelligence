@@ -907,7 +907,7 @@ class Component extends DCLogic {
     const data = this.state.data.map;
     if (!el || !data) return;
     this._gSent = null;
-    import('./gxmap.js?v=2026-12-01a').then(M => { this.GM = M; return M.createMap(el, data, { detail: cid => this.D.loadCustomerDetail(cid) }); })
+    import('./gxmap.js?v=2026-12-01l').then(M => { this.GM = M; return M.createMap(el, data, { detail: cid => this.D.loadCustomerDetail(cid) }); })
       .then(api => { if (this.mapEl !== el) { api.destroy(); return; } this.mapApi = api; this.routeFit = null; this._admFit = null; this.syncMap(); this.syncGrid(); this.syncTrack(); this.syncAdmin(); this._planSent = undefined; this.syncPlan(); this.forceUpdate(); })
       .catch(e => { el.textContent = e.message; });
   };
@@ -1584,7 +1584,7 @@ class Component extends DCLogic {
   ensureDispatch() {
     if (this.DSPS || this.dspLoading) return;
     this.dspLoading = true;
-    Promise.all([import('./gxdispatch.js?v=2026-12-01k'), import('./gxmap.js?v=2026-12-01a')]).then(([X, M]) => {
+    Promise.all([import('./gxdispatch.js?v=2026-12-01l'), import('./gxmap.js?v=2026-12-01l')]).then(([X, M]) => {
       this.GM = this.GM || M;
       const mk = type => {
         const d = X.createDispatch({ React, map: M, type, palette: Component.TEAM_PAL, onChange: () => this.setState(s => ({ dspTick: s.dspTick + 1 })) });
@@ -1797,7 +1797,7 @@ class Component extends DCLogic {
     if (this.track) { if (this.state.data.map) this.track.setMap(this.state.data.map); return; }
     if (this.trackLoading) return;
     this.trackLoading = true;
-    import('./gxtrack.js?v=2026-12-01d').then(TK => {
+    import('./gxtrack.js?v=2026-12-01l').then(TK => {
       const shared = !!(this.D && this.D.trackGet), admin = this.isAdmin();
       this.TK = TK; this.track = new TK.TrackStore(this.D, { wait: shared || !admin });
       this.track.subscribe(() => this.setState({ trkTick: Date.now() }));
@@ -3468,10 +3468,9 @@ class Component extends DCLogic {
       navEnter: this.navEnter, navLeave: this.navLeave,
       meName: S.me ? S.me.name + ' · ' + (S.me.role === 'admin' ? 'Admin' : S.me.role === 'viewer' ? 'Viewer' : 'Dispatcher') : '', onLogout: this.logout,
       ...(() => {
-        // Wide screens keep the menu pinned; narrower ones keep the slide-out menu (hover the MENU strip).
-        const pin = (S.w || 1400) >= 1280;
-        return { navX: pin || S.navOpen ? 'translateX(0)' : 'translateX(-222px)', navShadow: !pin && S.navOpen ? '8px 0 30px rgba(0,0,0,0.18)' : 'none',
-          navPadR: pin ? '12px' : '28px', navHandle: !pin, mainMl: pin ? '240px' : '18px' };
+        // Slide-out menu on every screen size (2026-12-01): hover the MENU strip. It lies over the page.
+        return { navX: S.navOpen ? 'translateX(0)' : 'translateX(-222px)', navShadow: S.navOpen ? '8px 0 30px rgba(0,0,0,0.18)' : 'none',
+          navPadR: '28px', navHandle: true, mainMl: '18px' };
       })(),
       ...(() => {
         const dark = this.theme() === 'dark';

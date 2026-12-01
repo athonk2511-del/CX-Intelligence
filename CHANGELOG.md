@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-01 l (IDS: peta per jenis WO, menu geser, info HP teknisi)
+
+### Changed
+
+- **Peta IDS WWR hanya menampilkan teknisi WWR, IDS WCM hanya teknisi WCM**: tracker team di plan hari ini, dan teknisi yang mendapat WO jenis itu untuk hari ini di GX One. Teknisi yang mendapat keduanya muncul di keduanya.
+- Ikon teknisi lebih kecil (30 ke 22 px) dan hanya inisial teknisi, tanpa label nama.
+- Menu utama kembali geser (pop-up) di semua ukuran layar.
+
+### Added
+
+- Menunjuk ikon teknisi menampilkan nama, team, baterai, status charge, jenis device, dan umur posisi. Perlu `track.gs` LIVE17.
+
 ## 2026-12-01 k (IDS: partner team dan jam asli GX One)
 
 ### Added
