@@ -81,7 +81,7 @@ Tombol **Cek langsung di GX One** muncul di kotak pencarian IDS (mode `compare` 
 
 ## Teknisi yang ditugaskan di GX One
 
-- Team terhubung ke teknisi saat dispatcher mengisi nama team, atau lewat **+ teknisi** di header team (alur harian di TRACKER_SETUP.md). IDS WWR dan WCM masing-masing.
+- Team terhubung ke teknisi otomatis dari penugasan WO di GX One, atau manual lewat nama team dan **+ teknisi** (alur harian di TRACKER_SETUP.md). IDS WWR dan WCM masing-masing.
 - Penugasan di GX One **setelah** team terhubung memindahkan WO ke akhir rute team itu dalam 1 sampai 2 menit, walaupun jam kerja team sudah penuh. Penugasan sebelum itu tidak memindahkan WO.
 - Teknisi diganti di GX One: WO ikut pindah. Teknisi dikosongkan: WO tetap di team terakhir.
 - Dispatcher memindahkan WO di IDS: pilihan itu bertahan sampai teknisinya diganti lagi di GX One, atau sampai Re-plan.

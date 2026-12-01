@@ -1,4 +1,4 @@
-// VERSI: LIVE14 (2026-12-01)
+// VERSI: LIVE15 (2026-12-01)
 // GlobalXtreme BI — IDS (Intelligence Dispatch System). One instance per work-order type: WWR and WCM run as separate pages.
 // Grid first: open jobs (latest WO per CID, still open) are grouped into fixed grid cells. A busy cell (more than gridMin WO)
 // gets its own anchor team, busy cells ranked by their total job score, then as many teams as it needs. A share of the teams
@@ -1212,6 +1212,63 @@ class Dispatch {
     (P.gxT || (P.gxT = {}))[j.key] = techMark(j);
     if (!P.home[i] && j.cell.c != null) { P.home[i] = j.cell.key; P.tb[i] = this.hubOf(i); if (P.role) P.role[i] = 'floater'; }
   }
+  /* ---------- names and technicians from GX One (2026-12-01) ----------
+     A team takes the technician GX One assigned to most of its WO: its name (when nobody typed one) and, with the GX One
+     tracker, its tracker. Only assignments for the day of the plan count: date of work of that day, checked in or out that
+     day, or a technician that changed since the day began (P.gxB). Choices made by hand are never replaced. */
+  techFor(P, j) {
+    if (!j || !j.tech || j.pend) return false;
+    const g = this.gxRep(j);
+    if (P.date === this.today() && (j.fin || this.gxIn(g))) return true;
+    if (j.dow) { if (j.dow === P.date) return true; if (P.day) return false; }
+    else if (P.day) return false;
+    const b = (P.gxB || {})[j.key];
+    return b === undefined ? !(j.dow && j.dow < P.date) : b !== techMark(j);
+  }
+  shortName(n) { return String(n).replace(/[,|]/g, ' ').trim().split(/\s+/).slice(0, 2).join(' ').slice(0, 40); }
+  autoLink(P, J) {
+    if (this.readOnly || !this.isLive() || !P || !Array.isArray(P.tx) || P.date < this.today()) return;
+    if (P.day && (!this.active || this.behind)) return;
+    const tx = i => P.tx[i] || {}, nm = i => String((P.nm || [])[i] || '').trim(), idOf = j => j.techId ? '#' + j.techId.toLowerCase() : techKey(j.tech), linkId = x => { const l = linkOf(x); return l.id ? '#' + l.id : techKey(l.name); };
+    const hand = i => !!tx(i).off || (!!tx(i).gx && !tx(i).auto), cnt = P.teams.map(() => new Map()), who = new Map();
+    P.teams.forEach((ids, i) => ids.forEach((k, pos) => {
+      const j = J.by.get(k); if (!this.techFor(P, j)) return;
+      const id = idOf(j), c = cnt[i].get(id) || { n: 0, open: 0, pos }; c.n++; if (!j.fin && this.coOf(j) == null) c.open++; cnt[i].set(id, c); who.set(id, j);
+    }));
+    const taken = new Set(), set = {}, live = i => P.date === this.today() && P.teams[i].some(k => { const j = J.by.get(k); return j && this.ciOf(j) != null; });
+    P.teams.forEach((t, i) => { if (hand(i)) String(tx(i).gx || '').split(',').forEach(x => { if (x.trim()) taken.add(linkId(x)); }); });
+    // What is linked stays, unless its technician has no work left in the team while another one has, or clearly works
+    // for another team that has not started.
+    P.teams.forEach((t, i) => {
+      if (hand(i) || !tx(i).gx) return;
+      const id = linkId(tx(i).gx), c = cnt[i].get(id), others = [...cnt[i].entries()].some(([q, x]) => q !== id && x.open > 0);
+      const best = Math.max(0, ...P.teams.map((u, n) => n !== i && !hand(n) ? (cnt[n].get(id) || { n: 0 }).n : 0));
+      if ((!(c && c.open) && others && !(c && c.n && !c.open && P.teams[i].some(k => { const j = J.by.get(k); return j && this.ciOf(j) != null && this.coOf(j) == null; }))) || (best >= (c ? c.n : 0) + 2 && !live(i))) return;
+      if (!taken.has(id)) { taken.add(id); set[i] = id; }
+    });
+    const all = [];
+    P.teams.forEach((t, i) => { if (!hand(i) && !set[i]) cnt[i].forEach((c, id) => all.push({ i, id, ...c })); });
+    all.sort((a, b) => b.n - a.n || a.pos - b.pos || a.i - b.i);
+    all.forEach(x => { if (set[x.i] || taken.has(x.id)) return; set[x.i] = x.id; taken.add(x.id); });
+    const msg = [];
+    P.teams.forEach((t, i) => {
+      const id = set[i], cur = tx(i).gx ? linkId(tx(i).gx) : '';
+      if (hand(i) || (id || '') === cur) return;
+      const was = this.as(P, J, () => this.tn(i)), mine = !nm(i) || nm(i) === String(tx(i).gxn || '');
+      if (!id) { if (tx(i).auto) { this.putTx(P, i, { gx: '', gxn: '', auto: 0 }); if (mine) this.putNm(P, i, ''); msg.push(was + ': teknisi dilepas'); } return; }
+      const j = who.get(id); if (!j) return;
+      const name = this.shortName(j.tech);
+      this.putTx(P, i, { gx: j.tech.replace(/[,|]/g, ' ') + (j.techId ? '|' + j.techId : ''), gxd: P.date, auto: 1, at: Date.now(), ...(mine ? { gxn: name } : {}) });
+      if (mine) this.putNm(P, i, name);
+      msg.push(was + (mine && was !== name ? ' → ' + name : ' (' + j.tech + ')'));
+    });
+    if (!msg.length) return;
+    this._npEdit = 0;      // automatic: a simultaneous change by another screen is merged silently
+    this.note('Team dari GX One ' + this.fmtDay(P.date, true) + ': ' + msg.slice(0, 15).join(', ') + (msg.length > 15 ? ', …' : '') + '.');
+    this.ver++; this.save();
+  }
+  // Back to GX One after a choice by hand.
+  linkAuto(n) { const O = this.own(); if (!O || this.readOnly) return; const t = O.tx[n] || {}, keep = String((O.nm || [])[n] || '').trim(); if (!keep || keep === t.gxn || techKey(keep) === techKey(String(t.gx || '').split(',').map(x => this.shortName(linkOf(x).name)).join(' & '))) this.putNm(O, n, ''); this.putTx(O, n, { gx: '', gxn: '', auto: 0, off: 0 }); this.changed(this.tn(n) + ': teknisi mengikuti GX One lagi.'); }
   autoTech(P) {
     if (this.readOnly || !P || !this.isLive() || P.date < this.today()) return;
     const J = this._J, map = this.techMap(P.teams.length), G = P.gxT || (P.gxT = {}), L = P.gxL || {}, mv = [];
@@ -1222,6 +1279,7 @@ class Dispatch {
       // Assigned before its technician was linked to this team: the area plan stays.
       if (L[this.linkMark(P, i, j)] !== i) { G[k] = '=' + techMark(j); dirty = true; return; }
       const cur = P.teams.findIndex(t => t.includes(k)), nx = P.next.includes(k);
+      if (cur >= 0 && cur !== i && !this.techNames(cur).length && (P.tx || [])[i] && P.tx[i].auto && Date.now() - (P.tx[i].at || 0) < 15 * 60000) return;   // names still coming in
       if ((cur < 0 && !nx) || (cur >= 0 && this.locked(j)) || (nx && P.why[k] === 'customer')) return;
       if (cur === i) { G[k] = techMark(j); dirty = true; return; }
       P.teams = P.teams.map(t => t.filter(x => x !== k)); P.next = P.next.filter(x => x !== k);
@@ -1292,7 +1350,7 @@ class Dispatch {
   }
   putLinks(n, gx) {
     const set = a => { const x = (a || []).slice(); x[n] = { ...(x[n] || {}), gx, gxd: (this.own() || {}).date || this.today() }; return x; };
-    const O = this.own(); if (O) this.putTx(O, n, { gx, gxd: O.date }); else this.st.cfg.crew = set(this.st.cfg.crew);
+    const O = this.own(); if (O) this.putTx(O, n, { gx, gxd: O.date, auto: 0, off: gx ? 0 : 1 }); else this.st.cfg.crew = set(this.st.cfg.crew);
     if (this.ui.draft) { this.ui.draft.crew = set(this.ui.draft.crew); if (this.ui.base) { const o = JSON.parse(this.ui.base); o.crew = set(o.crew); this.ui.base = JSON.stringify(o); } this.keepDraft(); }
   }
   // Technician chosen in the header of a team: an unnamed team gets its name from the technicians.
@@ -1311,9 +1369,11 @@ class Dispatch {
     const br = String((this._ctx && this._ctx.name) || '').toLowerCase(), here = opts.filter(t => !t.office || !br || t.office.toLowerCase().includes(br)).sort((a, b) => a.name.localeCompare(b.name));
     return e('div', { key: 'th', style: { display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' } },
       ...mine.map((x, i) => { const l = linkOf(x), t = dv && dv.find(v => sameTech(l, v.name, v.uniqueId)), on = t && t.state === 'online';
-        return e('span', { key: 't' + i, title: dv ? (t ? (t.lat == null ? 'menunggu posisi' : t.state) : 'tidak ada di tracker GX One') : 'Teknisi GX One', style: { display: 'inline-flex', alignItems: 'center', gap: 5, padding: '1px 6px', borderRadius: 3, background: C.soft, color: C.ink, font: "500 11px 'Inter',system-ui,sans-serif" } },
+        return e('span', { key: 't' + i, title: ((this.own() || { tx: [] }).tx[n] || {}).auto ? 'Otomatis dari penugasan GX One' + (dv ? ' · tracker ' + (t ? (t.lat == null ? 'menunggu posisi' : t.state) : 'tidak ada') : '') : dv ? (t ? (t.lat == null ? 'menunggu posisi' : t.state) : 'tidak ada di tracker GX One') : 'Teknisi GX One', style: { display: 'inline-flex', alignItems: 'center', gap: 5, padding: '1px 6px', borderRadius: 3, background: C.soft, color: C.ink, font: "500 11px 'Inter',system-ui,sans-serif" } },
           dv ? e('span', { style: { width: 7, height: 7, borderRadius: '50%', background: on ? C.good : t && t.lat != null ? C.warn : '#9A9A95' } }) : null, l.name,
           ro ? null : e('button', { type: 'button', 'aria-label': 'Lepas ' + l.name, onClick: () => this.techDrop(n, i), style: { border: 0, padding: 0, background: 'none', color: 'inherit', cursor: 'pointer', font: SANS } }, '×')); }),
+      ((this.own() || { tx: [] }).tx[n] || {}).auto ? e('span', { key: 'ag', title: 'Otomatis dari penugasan GX One', style: { font: "700 9.5px 'JetBrains Mono',ui-monospace,monospace", color: C.good } }, 'GX') : null,
+      !ro && this.own() && (t => t.off || (t.gx && !t.auto))((this.own().tx[n]) || {}) ? e('button', { key: 'fg', type: 'button', title: 'Pakai lagi teknisi dari penugasan GX One', onClick: () => this.linkAuto(n), style: { border: 0, padding: 0, background: 'none', color: C.muted, textDecoration: 'underline', cursor: 'pointer', font: "500 11px 'Inter',system-ui,sans-serif" } }, 'ikuti GX One') : null,
       ro ? null : e('select', { key: 'ts', value: '', 'aria-label': this.tn(n) + ': pasang teknisi', onChange: ev => { if (ev.target.value) this.techPick(n, ev.target.value); }, style: { padding: '2px 4px', border: '1px solid ' + C.line, borderRadius: 3, background: C.white, color: mine.length ? C.muted : C.ink, font: "500 11px 'Inter',system-ui,sans-serif", maxWidth: 130 } },
         e('option', { value: '' }, '+ teknisi'), ...here.map(t => e('option', { key: t.k, value: t.name.replace(/[,|]/g, ' ') + (t.id ? '|' + t.id : '') }, t.name + (t.n ? ' (' + t.n + ' WO)' : '')))));
   }
@@ -2004,6 +2064,7 @@ class Dispatch {
         });
       });
     } else P = this.makePlan(name, day, J, B, Object.keys(out), {});
+    P.gxB = {}; J.list.forEach(j => { if (j.tech) P.gxB[j.key] = techMark(j); });   // assignments from before this day
     P.over = {}; left.forEach(k => { P.over[k] = from; });
     const all = new Set([...P.teams.flat(), ...P.next]);
     [O.over, N && N.over].forEach(v => Object.keys(v || {}).forEach(k => { if (all.has(k) && !P.over[k]) P.over[k] = v[k]; }));
@@ -3103,11 +3164,12 @@ class Dispatch {
     // The midday rebalance is offered, never run by itself: the dispatchers' schedule only changes when they choose.
     const rebDue = !this.readOnly && cfg.rebOn && P.date === this.today() && P.reb !== P.date && !P.prov && this.nowMin() >= cfg.rebAt;
     if (this.active) this.loadTech();
-    if (this.active) { this.autoGx(P); this.autoGxIn(P); this.autoTech(P); this.autoTag(P); this.autoMass(P); this.autoCheckout(P); this.autoCheckin(P); this.idleCheck(P); }
+    if (this.active) { this.autoGx(P); this.autoGxIn(P); this.autoLink(P, J); this.autoTech(P); this.autoTag(P); this.autoMass(P); this.autoCheckout(P); this.autoCheckin(P); this.idleCheck(P); }
     let T = this.calc(P, B);
     this.etaPublish(P, T);
     this.histPublish(P, T);
-    const NX = this.nextPlan(P, J, B), kind = this.dayKind(), Pt = P;
+    const NX = this.nextPlan(P, J, B); if (NX && this.active) this.autoLink(NX.P, NX.J);
+    const kind = this.dayKind(), Pt = P;
     this._ctx.Pt = P;
     if (kind === 'next' && NX) {   // tomorrow's plan on the board and on the map
       P = this._ctx.P = NX.P; J = this._J = NX.J; this._ctx.pkey = NX.key;
@@ -4382,7 +4444,7 @@ class Dispatch {
         // A new or emptied name also sets its technicians, unless they were chosen by hand here.
         if (pick.gx[i] === bPick.gx[i]) { const g = this.nameLinks(i, names[i], crew); if (g != null) { pick.gx[i] = g; const dc = (d.crew || []).slice(); dc[i] = { ...(dc[i] || {}), gx: g }; d.crew = dc; } }
       }
-      if (pick.gx[i] !== bPick.gx[i]) { crew[i] = { ...(crew[i] || {}), gx: pick.gx[i].slice(0, 600), gxd: O ? O.date : day }; if (O) this.putTx(O, i, { gx: crew[i].gx, gxd: O.date }); bCrew[i] = { ...(bCrew[i] || {}), gx: ((d.crew || [])[i] || {}).gx }; gxCh = true; }
+      if (pick.gx[i] !== bPick.gx[i]) { crew[i] = { ...(crew[i] || {}), gx: pick.gx[i].slice(0, 600), gxd: O ? O.date : day }; if (O) this.putTx(O, i, { gx: crew[i].gx, gxd: O.date, auto: 0, off: crew[i].gx ? 0 : 1 }); bCrew[i] = { ...(bCrew[i] || {}), gx: ((d.crew || [])[i] || {}).gx }; gxCh = true; }
       if (pick.apps[i] !== bPick.apps[i]) {
         const was = String((raw[i] || {}).app || '');
         crew[i] = { ...(crew[i] || {}), app: pick.apps[i] }; raw[i] = { ...(raw[i] || {}), app: pick.apps[i] };

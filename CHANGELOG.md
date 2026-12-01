@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 j (IDS: nama team dan tracker mengikuti GX One)
+
+### Added
+
+- **Nama team, teknisi, dan tracker GX One terisi otomatis** dari teknisi yang ditugaskan di WO GX One. Tanda **GX** di header team. Pilihan manual tidak ditimpa; tombol **ikuti GX One** mengembalikannya.
+- `gxWoTeamTest` (wo.gs): mengecek apakah GX One mengirim semua anggota team, bukan hanya satu teknisi.
+
 ## 2026-12-01 i (IDS: check-in dan check-out siapa duluan)
 
 ### Changed

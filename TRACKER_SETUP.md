@@ -31,9 +31,11 @@ Halaman Script Properties hanya bisa menampilkan 50 baris dan sudah penuh oleh p
 ## Alur harian dispatcher
 
 1. **Malam:** klik **Besok**. Plan per area sudah dibuat otomatis tanpa nama team (lihat PLAN_HARIAN.md); tinggal dicek.
-2. **Pagi:** isi nama team di board, misalnya `Riski & Roy`. Nama yang cocok dengan tepat satu teknisi di cabang itu langsung terhubung, berikut tracker-nya.
-3. Yang belum muncul dipilih lewat **+ teknisi** di bawah nama team. Team tanpa nama otomatis diberi nama dari teknisinya.
-4. Baru setelah itu tugaskan teknisi di GX One. Penugasan baru memindahkan WO ke team teknisinya; WO yang sudah ditugaskan sebelum team diisi **tidak** dipindah, supaya plan area tidak berubah.
+2. **Pagi:** tugaskan teknisi di GX One sesuai list team di IDS. Dalam 1 sampai 2 menit nama team dan tracker-nya terisi sendiri, bertanda **GX**. Tidak perlu mengisi satu per satu di IDS.
+3. Satu team memakai teknisi yang memegang WO terbanyak di team itu. Yang dihitung hanya penugasan untuk hari itu: date of work hari itu, sudah check-in atau selesai hari itu, atau teknisinya berubah sejak hari dimulai. Penugasan lama dari kemarin diabaikan.
+4. Teknisi diganti di GX One (misalnya sakit): nama team dan tracker ikut berganti setelah semua WO terbuka team itu dipindah ke penggantinya.
+5. Isian manual di IDS selalu menang dan tidak ditimpa. Klik **ikuti GX One** di header team untuk kembali otomatis. GX One hanya mengirim satu teknisi per WO, jadi partnernya ditambah lewat **+ teknisi** kalau perlu.
+6. Setelah team terisi, WO baru yang ditugaskan di GX One ke teknisi itu pindah ke team-nya. Penugasan yang sudah ada sebelumnya tidak memindahkan WO, supaya plan area tidak berubah.
 
 Nama dengan kurang dari 3 huruf, nama yang cocok ke beberapa orang, dan teknisi yang tidak ada di daftar GX One harus dipilih manual. Titik hijau = online.
 

@@ -1,4 +1,4 @@
-/* VERSI: LIVE14 (2026-12-01) */
+/* VERSI: LIVE15 (2026-12-01) */
 /* CX Intelligence — live work orders from GX One for the IDS.
  *
  * Add this file to the proxy project (Apps Script editor → + → Script, name it "wo"). See WO_LIVE_SETUP.md.
@@ -298,6 +298,22 @@ function gxWoDrop_(old, n) {
   if (!old) return '';
   const t = ['WWR', 'WCM'].filter(function (k) { return (old[k] || 0) >= 20 && (n[k] || 0) < old[k] / 2; });
   return t.map(function (k) { return k + ' fell from ' + old[k] + ' to ' + n[k] + ' open'; }).join(', ');
+}
+
+// Run by hand: does GX One answer every technician of a work order with more than one? Logs field names and counts only.
+function gxWoTeamTest() {
+  const L = [], map = gxWoMap_(), list = gxWoRows_(gxWoFetch_('WWR', '2', 1)) || [], many = list.filter(function (o) { return +o.totalTechnician > 1; });
+  const shape = function (o, pre, d) { Object.keys(o || {}).forEach(function (k) {
+    const v = o[k], p = pre + k;
+    if (/techn|team|crew|member|helper|partner|assign|schedule|report/i.test(p)) L.push('  ' + p + ': ' + (v === null ? 'null' : Array.isArray(v) ? 'list(' + v.length + ')' : typeof v === 'string' && /\d{2}:\d{2}/.test(v) ? 'date text' : typeof v));
+    const x = Array.isArray(v) ? v[0] : v;
+    if (x && typeof x === 'object' && d < 5) shape(x, p + (Array.isArray(v) ? '[].' : '.'), d + 1);
+  }); };
+  L.push('WWR In Progress, page 1: ' + list.length + ' rows, ' + many.length + ' with more than one technician', 'In the list:');
+  if (many[0] || list[0]) shape(many[0] || list[0], '', 0);
+  const no = gxWoPick_(many[0] || list[0] || {}, 'wo', map);
+  if (no) { try { L.push('One work order:'); const b = gxWoCall_('/' + no, '', true); shape((b && (b.result || b.data)) || {}, '', 0); } catch (e) { L.push('  ' + String(e.message || e).slice(0, 120)); } }
+  Logger.log(L.join('\n'));
 }
 
 /* ---------- API call, shared snapshot ---------- */
