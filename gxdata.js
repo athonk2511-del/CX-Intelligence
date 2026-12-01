@@ -1,4 +1,4 @@
-// VERSI: LIVE13 (2026-12-01)
+// VERSI: LIVE14 (2026-12-01)
 // GlobalXtreme BI — Google Sheets data layer.
 // Pushes aggregation into Google's Visualization Query API so the dashboard
 // stays fast as the source sheet grows to a full year of rows.
@@ -468,7 +468,7 @@ function woApply(m, base, live) {
     ['WWR', 'WCM'].forEach(ty => all[ty].forEach((w, cid) => { if (w.live && w.state < 2 && !has.has(cid)) m.woNoCust[ty]++; }));
   } else if (live.mode === 'live') m.woProblem = 'Live work orders from GX One could not be read: ' + String(live.problem || 'no data').replace(/\.+$/, '') + '.';
   // Status of each work order in GX One, to check what the tracker says (live and compare).
-  m.woRep = live.rows ? new Map(live.rows.map(r => [r[0], { st: r[2], rep: r[10] || '' }])) : null;
+  m.woRep = live.rows ? new Map(live.rows.map(r => [r[0], { st: r[2], rep: r[10] || '', ci: +r[21] || 0 }])) : null;
   m.woLive = { mode: live.mode, last: live.last || {}, at: live.at, problem: live.problem, counts: live.counts, diff: live.mode === 'compare' && live.rows ? woCompare(base, live.rows, Date.now() - 30 * 864e5) : null };
   return m;
 }
@@ -517,7 +517,7 @@ export function idsFromRows(live, prev) {
     start: S.start, blockAt: S.blockAt, endAt: S.endAt, mrc: S.mrc, wd: S.wd, wdInfo: S.wdInfo, cm: S.cm, cmInfo: S.cmInfo, products: S.products, branches: S.branches,
     statuses: MAP_STATUS, wdStatuses: WD_STATUS, wdTotal: all.WWR.size, wdMatched, cmTotal: all.WCM.size, cmMatched, noCoord: [], wo: { n: 0, pt: new Int32Array(0), type: new Uint8Array(0), t: new Float64Array(0) },
     woBy: { WWR: all.WWR, WCM: all.WCM }, woFin: all.fin, woNoMap: noMap, woKey: live.mode + '|' + live.hash + '|' + (live.rows ? 1 : 0),
-    woRep: live.rows ? new Map(rows.map(r => [r[0], { st: r[2], rep: r[10] || '' }])) : null,
+    woRep: live.rows ? new Map(rows.map(r => [r[0], { st: r[2], rep: r[10] || '', ci: +r[21] || 0 }])) : null,
     woSrc: live.rows ? 'api' : 'none', woUpdated: live.at || 0, loadedAt: live.at || Date.now(),
     woProblem: live.rows ? null : 'Live work orders from GX One could not be read: ' + String(live.problem || 'no data').replace(/\.+$/, '') + '.',
     woLive: { mode: live.mode, last: live.last || {}, at: live.at, problem: live.problem, counts: live.counts, diff: null },

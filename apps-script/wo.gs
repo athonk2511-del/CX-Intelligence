@@ -1,4 +1,4 @@
-/* VERSI: LIVE6 (2026-12-01) */
+/* VERSI: LIVE14 (2026-12-01) */
 /* CX Intelligence — live work orders from GX One for the IDS.
  *
  * Add this file to the proxy project (Apps Script editor → + → Script, name it "wo"). See WO_LIVE_SETUP.md.
@@ -210,23 +210,33 @@ function gxWoReadOpen_(get, map, budget, since) {
 // so. one(number) answers the row now, null when GX One does not know the number; an error keeps the last known row.
 // Finished ones stay in the snapshot until the end of the day (WITA), with the time they finished, so the IDS can keep
 // them in their team's route as checked out.
-function gxWoConfirm_(old, rows, one, since, at) {
+// GX One has no check-in or check-out time, only the time of the last change. For a change seen between two reads that time is
+// used when it lies in between; otherwise the moment it was seen. Without an earlier read: the time of the last change.
+function gxWoWhen_(upd, now, oldAt) { return !upd || (oldAt && upd < oldAt - 120000) ? now : Math.min(now, upd); }
+function gxWoIn_(r) { return r[2] === 'In Progress' && /^checked[ _-]?in$/i.test(r[10] || ''); }
+function gxWoConfirm_(old, rows, one, since, at, oldAt) {
   const now = {}, was = {}, out = rows.slice(), n = { kept: 0, left: 0 }, t = at || Date.now(), day = Math.floor((t + 28800000) / 86400000) * 86400000 - 28800000;
   (old || []).forEach(function (r) { was[r[0]] = r; });
   const done = function (r) {
     if (!gxWoDone_(r[2])) return;
     const w = was[r[0]];
     if (w && gxWoDone_(w[2]) && w[9]) r[9] = w[9];        // the time it was first seen finished
-    else r[9] = Math.min(t, r[9] || t);
+    else r[9] = gxWoWhen_(r[9], t, w && oldAt);
   };
-  rows.forEach(function (r) { now[r[0]] = true; done(r); });
+  // Check-in time, kept from the moment it was first seen until after the check-out.
+  const came = function (r) {
+    const w = was[r[0]];
+    if (gxWoIn_(r)) r[21] = w && gxWoIn_(w) && w[21] ? w[21] : gxWoWhen_(r[21], t, w && !gxWoIn_(w) && oldAt);
+    else r[21] = gxWoDone_(r[2]) && w && w[21] ? w[21] : 0;
+  };
+  rows.forEach(function (r) { now[r[0]] = true; done(r); came(r); });
   let asked = 0;
   (old || []).forEach(function (r) {
     if (now[r[0]] || (since && gxWoMs_(r[3]) < since)) return;
     if (r[2] === 'Closed' || r[2] === 'Cancelled') { if (r[9] >= day) out.push(r); return; }
     let x = r;
     if (asked < GX_WO_CONFIRM) { asked++; try { x = one(r[0]); } catch (e) { x = r; } }
-    if (x) { done(x); if (x[2] !== 'Closed' && x[2] !== 'Cancelled') n.kept++; else n.left++; out.push(x); } else n.left++;
+    if (x) { done(x); if (x !== r) came(x); if (x[2] !== 'Closed' && x[2] !== 'Cancelled') n.kept++; else n.left++; out.push(x); } else n.left++;
   });
   out.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
   n.rows = out;
@@ -239,7 +249,7 @@ function gxWoTech_(o, map) { return /^(cancel|reschedul)/i.test(gxWoPick_(o, 're
 function gxWoDone_(st) { return st === 'Closed' || st === 'Cancelled' || st === 'Checked Out'; }
 // Work orders the IDS uses: [wo, cid, status, created, priority, category, solution, date of work, branch, finished at
 // (ms, 0 when not finished), latest report status, latitude, longitude,
-// user id, customer name, area, product, variant, account status, technician, technician's employee id]. The customer columns are what the IDS showed
+// user id, customer name, area, product, variant, account status, technician, technician's employee id, checked in at (ms, 0 when not)]. The customer columns are what the IDS showed
 // from the customer file before; the technician is the one assigned in GX One. Phone, address and notes never leave the proxy.
 function gxWoNormalize_(raw, map) {
   const rows = [], bad = { status: {}, cid: 0, created: 0, wo: 0, prio: {}, noPrio: 0, noCat: 0, xy: 0, acct: {} }, n = { WWR: 0, WCM: 0 };
@@ -264,7 +274,7 @@ function gxWoNormalize_(raw, map) {
       if (!ca && !so) bad.noCat++;
     }
     rows.push([wo, cid, st, cr, pr, ca, so, gxWoPick_(o, 'dow', map), gxWoPick_(o, 'branch', map), open ? 0 : gxWoMs_(gxWoPick_(o, 'updated', map)) || 0, gxWoPick_(o, 'report', map),
-      xy ? xy[0] : null, xy ? xy[1] : null, gxWoPick_(o, 'uid', map), gxWoPick_(o, 'name', map), gxWoPick_(o, 'area', map), gxWoPick_(o, 'product', map), gxWoPick_(o, 'variant', map), acct, gxWoTech_(o, map), gxWoTech_(o, map) ? gxWoPick_(o, 'techId', map) : '']);
+      xy ? xy[0] : null, xy ? xy[1] : null, gxWoPick_(o, 'uid', map), gxWoPick_(o, 'name', map), gxWoPick_(o, 'area', map), gxWoPick_(o, 'product', map), gxWoPick_(o, 'variant', map), acct, gxWoTech_(o, map), gxWoTech_(o, map) ? gxWoPick_(o, 'techId', map) : '', st === 'In Progress' && /^checked[ _-]?in$/i.test(gxWoPick_(o, 'report', map)) ? gxWoMs_(gxWoPick_(o, 'updated', map)) || 0 : 0]);
   });
   rows.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
   const issues = [], open = n.WWR + n.WCM;
@@ -390,7 +400,7 @@ function gxWoRefresh_(old) {
   if (!all.complete || issues.length) throw new Error(issues.join(' '));
   const fell = gxWoDrop_(last && last.n, nz.n);
   if (fell && (last.low || 0) < 2) { last.low = (last.low || 0) + 1; P.setProperty('GX_WO_LAST', JSON.stringify(last)); throw new Error('Suspicious list, not used yet: ' + fell + ' (read ' + last.low + ' of 3).'); }
-  const fix = gxWoConfirm_(old && old.rows, nz.rows, gxWoOneRow_(map), since, at);
+  const fix = gxWoConfirm_(old && old.rows, nz.rows, gxWoOneRow_(map), since, at, old && old.at);
   if (!last || last.low || last.n.WWR !== nz.n.WWR || last.n.WCM !== nz.n.WCM) P.setProperty('GX_WO_LAST', JSON.stringify({ n: nz.n }));
   const h = { at: at, since: since, hash: gxWoHash_(JSON.stringify(fix.rows)), counts: nz.n, pages: all.pages };
   gxWoSave_(h, fix.rows);

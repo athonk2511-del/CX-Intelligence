@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-01 i (IDS: check-in dan check-out siapa duluan)
+
+### Changed
+
+- Check-in dan check-out diambil dari **tracker atau GX One, mana yang lebih dulu tercatat di IDS**, berikut jamnya. Yang sudah tercatat tidak diganti oleh sumber satunya.
+- Check-in dari GX One bertanda **GX** dan memicu alert follow-up pelanggan berikutnya, sama seperti check-in tracker.
+- Check-in GX One sebelum teknisi sampai lokasi tidak membuat tracker mencatat check-out: tracker harus pernah melihat teknisi di lokasi dulu.
+
 ## 2026-12-01 h (IDS: plan per tanggal dan history)
 
 ### Added

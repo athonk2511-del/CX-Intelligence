@@ -1,4 +1,4 @@
-// VERSI: LIVE13 (2026-12-01)
+// VERSI: LIVE14 (2026-12-01)
 // GlobalXtreme BI — IDS (Intelligence Dispatch System). One instance per work-order type: WWR and WCM run as separate pages.
 // Grid first: open jobs (latest WO per CID, still open) are grouped into fixed grid cells. A busy cell (more than gridMin WO)
 // gets its own anchor team, busy cells ranked by their total job score, then as many teams as it needs. A share of the teams
@@ -307,7 +307,7 @@ class Dispatch {
       if (!dv || dv.lat == null || !dv.last || Date.now() - dv.last > 10 * 60000 || this.gpsJump(dv)) return;
       ids.forEach(k => {
         const j = J.by.get(k), mt = this.st.meta[k];
-        if (!j || !mt || mt.stat !== 'checkout' || !mt.coAuto || mt.coDay !== day || mt.noAutoCo === day || mt.co == null) return;
+        if (!j || !mt || mt.stat !== 'checkout' || !mt.coAuto || mt.coAuto.src || mt.coDay !== day || mt.noAutoCo === day || mt.co == null) return;
         if (dv.last <= (mt.coAuto.fixAt || 0)) return;
         const fixMin = minOf(dv.last);
         if (fixMin - mt.co > win) { delete S[dv.id + '|' + k]; return; }
@@ -360,7 +360,8 @@ class Dispatch {
           else { cs.away = cs.out > 0 && cs.dist != null && d > cs.dist + 20; cs.out++; if (!cs.first) cs.first = { t: dv.last, d, kmh }; }
           cs.dist = d;
         }
-        if (d <= R) return;
+        if (d <= R) { if (mt.ciAuto && mt.ciAuto.src && mt.onSite !== day) { mt.onSite = day; this.save(); } return; }
+        if (mt.ciAuto && mt.ciAuto.src && mt.onSite !== day) return;   // checked in by GX One before the tracker was there
         const fixMin = minOf(dv.last);
         if (fixMin - mt.ci < Math.max(0, +cfg.coMin || 0)) return;
         const fast = +cfg.coKmh || 10;
@@ -1339,13 +1340,38 @@ class Dispatch {
   }
   // Finished in GX One (Closed, or Checked Out in the technician app): checked out in the plan for everyone. Done once per
   // WO, so a dispatcher can still set it back by hand. A check-out the plan already has (tracker, dispatcher) is kept.
+  // First one wins (2026-12-01): a check-in or check-out GX One shows before the tracker (or a dispatcher) recorded it is
+  // taken over with GX One's time; one that is already recorded keeps its own time.
+  gxIn(g) { return !!g && g.ci > 0 && g.st === 'In Progress' && /^checked[ _-]?in$/i.test(g.rep) && ymd(new Date(g.ci)) === this.today(); }
+  gxMin(ms) { const d = new Date(ms); return Math.min(Math.floor(this.nowMin()), d.getHours() * 60 + d.getMinutes()); }
+  gxRep(j) { const m = this._ctx && this._ctx.m; return (m && m.woRep && m.woRep.get(String(j.wo).toUpperCase())) || null; }
+  autoGxIn(P) {
+    if (this.readOnly || !this.isLive() || !P || P.date !== this.today()) return;
+    const day = this.today(), J = this._J, done = [], made = [];
+    P.teams.forEach((ids, i) => ids.forEach(k => {
+      const j = J.by.get(k), g = j && !j.fin && !j.pend ? this.gxRep(j) : null; if (!this.gxIn(g)) return;
+      const mt = this.st.meta[k] || {};
+      if (!(mt.stat == null || mt.stat === 'none' || mt.stat === 'start') || mt.cx || mt.noAuto === day || mt.gxCi === g.ci) return;
+      const x = this.meta(k), min = this.gxMin(g.ci);
+      x.stat = 'checkin'; x.ci = min; x.ciDay = day; x.ciAuto = { src: 'gx' }; x.gxCi = g.ci; delete x.co; delete x.coDay; delete x.coAuto;
+      done.push(j.wo + ' (' + this.tn(i) + ' ' + hm(min) + ')'); made.push([i, k, min]);
+    }));
+    if (!done.length) return;
+    this.liftStarted(P);
+    const T = this.calc(P, this._ctx.B); made.filter(x => this.nowMin() - x[2] <= 20).forEach(([i, k, min]) => this.fuMake(P, T, i, k, min));
+    this.changed('Check-in dari GX One: ' + done.join('; ') + '.');
+  }
   autoGx(P) {
     if (this.readOnly || !P || P.date !== this.today()) return;
     const done = [], day = this.today(), J = this._J;
     P.teams.forEach((ids, i) => ids.forEach(k => {
       const j = J.by.get(k); if (!j || !j.fin) return;
       const mt = this.meta(k); if (mt.gx === j.fin) return;
-      if (!(mt.stat === 'checkout' && mt.co != null && mt.coDay === day)) { const co = this.finMin(j); mt.stat = 'checkout'; mt.co = co; mt.coDay = day; delete mt.coAuto; }
+      if (!(mt.stat === 'checkout' && mt.co != null && mt.coDay === day)) {
+        const g = this.gxRep(j), co = this.finMin(j), ci = g && g.ci > 0 && ymd(new Date(g.ci)) === day ? this.gxMin(g.ci) : null;
+        if (!(mt.ci != null && mt.ciDay === day) && ci != null && ci <= co) { mt.ci = ci; mt.ciDay = day; mt.ciAuto = { src: 'gx' }; }
+        mt.stat = 'checkout'; mt.co = co; mt.coDay = day; mt.coAuto = { src: 'gx' };
+      }
       mt.gx = j.fin;
       done.push(j.wo + ' (' + this.tn(i) + ', ' + (j.raw || 'Closed') + ' ' + hm(mt.co) + ')');
     }));
@@ -2002,7 +2028,7 @@ class Dispatch {
       if (others.some(s => s.has(k)) || this.otherBranchForce(k)) return;
       if (!J.by.has(k)) { if (!(J.cxBy && J.cxBy.has(k)) && !(mt.cx && Date.now() - mt.cx.at < 14 * 864e5)) delete this.st.meta[k]; return; }
       if (!mt.cx) mt.conf = mine.has(k) && nx.has(k) && (mt.conf !== 'resched' || cus(k)) ? mt.conf || 'none' : 'none';
-      mt.stat = 'none'; ['co', 'coDay', 'ci', 'ciDay', 'ciAuto', 'noAuto', 'coAuto', 'noAutoCo', 'coUndo', 'reopen', 'gx', 'fu'].forEach(f => { delete mt[f]; });
+      mt.stat = 'none'; ['co', 'coDay', 'ci', 'ciDay', 'ciAuto', 'noAuto', 'coAuto', 'noAutoCo', 'coUndo', 'reopen', 'gx', 'gxCi', 'onSite', 'fu'].forEach(f => { delete mt[f]; });
     });
   }
 
@@ -2530,8 +2556,8 @@ class Dispatch {
         const co = this.coOf(j), dv = Math.round(end - sp.proj);
         const ciM = this.st.meta[k] || {};
         const ciT = this.ciOf(j);
-        if (ciT != null) f.push(['good', 'Checked in ' + hm(ciT) + (ciM.ciAuto ? ' · automatic, tracker ' + ciM.ciAuto.dev + ' ' + ciM.ciAuto.m + ' m away' : '')]);
-        if (co != null) f.push(['good', 'Checked out ' + hm(co) + (ciT != null ? ' · ' + Math.round(co - ciT) + ' min on site' : '') + (ciM.coAuto ? ' · automatic, tracker ' + ciM.coAuto.dev + ' ' + ciM.coAuto.m + ' m away at ' + ciM.coAuto.kmh + ' km/h' : '') + (Math.abs(dv) < 1 ? ', as projected' : ', ' + Math.abs(dv) + ' min ' + (dv < 0 ? 'earlier' : 'later') + ' than projected')]);
+        if (ciT != null) f.push(['good', 'Checked in ' + hm(ciT) + (ciM.ciAuto && ciM.ciAuto.src ? ' · dari GX One' : ciM.ciAuto ? ' · automatic, tracker ' + ciM.ciAuto.dev + ' ' + ciM.ciAuto.m + ' m away' : '')]);
+        if (co != null) f.push(['good', 'Checked out ' + hm(co) + (ciT != null ? ' · ' + Math.round(co - ciT) + ' min on site' : '') + (ciM.coAuto && ciM.coAuto.src ? ' · dari GX One' : ciM.coAuto ? ' · automatic, tracker ' + ciM.coAuto.dev + ' ' + ciM.coAuto.m + ' m away at ' + ciM.coAuto.kmh + ' km/h' : '') + (Math.abs(dv) < 1 ? ', as projected' : ', ' + Math.abs(dv) + ' min ' + (dv < 0 ? 'earlier' : 'later') + ' than projected')]);
         if (co != null && ciT == null) f.push(['warn', 'Check-in time missing: type the arrival time']);
         const gx = P.date === this.today() ? this.gxCheck(j) : null; if (gx) f.push([gx.ok ? 'good' : 'warn', gx.t]);
         const ga = P.date === this.today() ? this.gxArrival(j) : null; if (ga) f.push([ga.ok ? 'good' : 'warn', ga.t]);
@@ -2786,7 +2812,7 @@ class Dispatch {
     const mt = this.meta(j.key), was = this.coOf(j), prev = mt.stat;
     mt.stat = v;
     if (v === 'checkin') { if (mt.ci == null || mt.ciDay !== this.today()) { mt.ci = Math.floor(this.nowMin()); mt.ciDay = this.today(); delete mt.ciAuto; } }
-    else if (v === 'none' || v === 'start') { delete mt.ci; delete mt.ciDay; delete mt.ciAuto; delete mt.coUndo; }
+    else if (v === 'none' || v === 'start') { delete mt.ci; delete mt.ciDay; delete mt.ciAuto; delete mt.coUndo; const g = this.gxRep(j); if (g && g.ci) mt.gxCi = g.ci; }   // the same GX One check-in does not come back
     // Set back by hand after a check-in: no automatic check-in for this job again today.
     if (prev === 'checkin' && (v === 'none' || v === 'start')) mt.noAuto = this.today();
     // Set back by hand after an automatic check-out (technician came back): no automatic check-out again today.
@@ -2833,10 +2859,10 @@ class Dispatch {
     const auto = kind === 'ci' ? mt.ciAuto : mt.coAuto;
     return e('span', { key: kind, style: { display: 'inline-flex', flexDirection: 'column', gap: 2 } },
       e('label', { style: { display: 'inline-flex', alignItems: 'center', gap: 4, font: "500 11px 'Inter',system-ui,sans-serif", color: C.muted } }, bare ? null : word,
-        e('input', { key: kind + '-' + val, type: 'text', inputMode: 'numeric', defaultValue: val, placeholder: 'hh:mm', maxLength: 5, 'aria-label': word + ' time', title: auto ? word + ' set automatically from tracker ' + auto.dev : word + ' time (hh:mm)',
+        e('input', { key: kind + '-' + val, type: 'text', inputMode: 'numeric', defaultValue: val, placeholder: 'hh:mm', maxLength: 5, 'aria-label': word + ' time', title: auto && auto.src ? word + ' dari GX One' : auto ? word + ' set automatically from tracker ' + auto.dev : word + ' time (hh:mm)',
           onMouseDown: ev => ev.stopPropagation(), onBlur: commit, onKeyDown: ev => { if (ev.key === 'Enter') ev.target.blur(); },
           style: { width: 52, padding: '3px 5px', border: '1px solid ' + (err ? C.bad : !val && kind === 'ci' ? C.warnLine : C.line), borderRadius: 3, font: "600 12px 'JetBrains Mono',ui-monospace,monospace", color: C.ink, background: C.white } }),
-        auto ? e('span', { title: 'Set automatically from the tracker', style: { font: "600 9.5px 'JetBrains Mono',ui-monospace,monospace", color: C.good } }, 'AUTO') : null),
+        auto ? e('span', { title: auto.src ? 'Dari GX One' : 'Set automatically from the tracker', style: { font: "600 9.5px 'JetBrains Mono',ui-monospace,monospace", color: C.good } }, auto.src ? 'GX' : 'AUTO') : null),
       err ? e('span', { style: { font: "500 10.5px 'Inter',system-ui,sans-serif", color: C.bad, maxWidth: 160 } }, err) : null);
   }
   coInput(e, P, j) { return this.timeBox(e, P, j, 'co'); }
@@ -3077,7 +3103,7 @@ class Dispatch {
     // The midday rebalance is offered, never run by itself: the dispatchers' schedule only changes when they choose.
     const rebDue = !this.readOnly && cfg.rebOn && P.date === this.today() && P.reb !== P.date && !P.prov && this.nowMin() >= cfg.rebAt;
     if (this.active) this.loadTech();
-    if (this.active) { this.autoGx(P); this.autoTech(P); this.autoTag(P); this.autoMass(P); this.autoCheckout(P); this.autoCheckin(P); this.idleCheck(P); }
+    if (this.active) { this.autoGx(P); this.autoGxIn(P); this.autoTech(P); this.autoTag(P); this.autoMass(P); this.autoCheckout(P); this.autoCheckin(P); this.idleCheck(P); }
     let T = this.calc(P, B);
     this.etaPublish(P, T);
     this.histPublish(P, T);

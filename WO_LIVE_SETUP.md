@@ -73,7 +73,9 @@ Tombol **Cek langsung di GX One** muncul di kotak pencarian IDS (mode `compare` 
 
 ## Validasi tracker dengan GX One
 
-- Check-in dan check-out tetap dari tracker (atau dispatcher). GX One hanya mencocokkan: kartu menampilkan **sesuai** atau **belum sesuai**, setelah jeda 10 menit. Berlaku di mode `compare` dan `live`.
+- Siapa duluan: check-in dan check-out yang lebih dulu tercatat di IDS, dari tracker atau GX One, yang dipakai berikut jamnya (mode `live`). Sumber satunya tidak mengganti, hanya mencocokkan: kartu menampilkan **sesuai** atau **belum sesuai**, setelah jeda 10 menit.
+- Check-in GX One berlaku untuk WO In Progress dengan laporan Checked In hari ini. API tidak mengirim jam check-in, jadi dipakai jam perubahan WO (`updatedAt`) kalau masuk akal, atau jam IDS pertama kali melihatnya (selisih 1 sampai 2 menit).
+- Dispatcher yang mengembalikan status ke Not started tidak ditimpa lagi oleh check-in yang sama.
 - Yang belum sesuai terdaftar di panel **VALIDASI GX ONE**. Posisi WO di rute tidak berubah.
 - Check-out kemarin yang belum Checked Out atau Closed di GX One (mode `live`) terdaftar di panel **WO TERTAHAN** dan tidak direncanakan ulang. Hilang sendiri setelah GX One Checked Out atau Closed. Kalau ternyata tracker salah, klik **Masukkan ke IDS**.
 
@@ -101,7 +103,7 @@ Lakukan untuk WWR dan WCM di mode `live`:
 ## Batas saat ini
 
 - WO tanpa koordinat, atau dengan status akun selain Active, Blocked, dan Termination, tidak otomatis masuk. Jumlah dan alasannya tampil di bawah kotak pencarian; dispatcher bisa memasukkannya manual.
-- Started dan Checked In dari API hanya untuk validasi, tidak mengubah status. Koordinat WO dari API belum dipakai.
+- Started dari API tidak mengubah status.
 - Menu selain IDS (Overview, Tickets, Chat, CSAT, Growth & churn, Customer map) tetap memakai sumber lama, karena API ini hanya berisi WO.
 - Mode `compare` memang membandingkan dengan file WO, jadi hanya mode itu yang butuh CSV.
 - Kuota Apps Script untuk panggilan keluar dibatasi per hari. Satu pembacaan memakai minimal 6 panggilan.
