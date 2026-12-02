@@ -1,3 +1,4 @@
+// VERSI: LIVE21 (2026-12-02)
 // CSV source for the Tickets tab: loads every .csv in a Google Drive folder (through
 // the Apps Script proxy), keeps rows in memory, and answers the same Visualization
 // Query strings the dashboard already sends to the sheet.
@@ -245,8 +246,16 @@ const tick = () => new Promise(r => setTimeout(r, 0));
 // Files of one dataset are stacked by column NAME, not position: a later export that adds a column (the November 2026
 // ticket export added "Solved by Dispatcher" before the WO columns) keeps every known column on its usual letter, and
 // new columns go to the end. Columns listed in LATE always go to the end, so the letters stay those of the older layout
-// that the queries are written for, whichever file is read first.
-const LATE = new Set(['solved by dispatcher']);
+// that the queries are written for, whichever file is read first. The ticket export of December 2026 added "Created By"
+// before MyGX App (column L), which moved CSO, Type, Category and Problem one letter on.
+const LATE = new Set(['solved by dispatcher', 'created by']);
+// Letter of a column by its header name in a loaded table, or null.
+export function colLetter(T, name) {
+  const i = T && T.hn ? T.hn.indexOf(hNorm(name)) : -1;
+  if (i < 0) return null;
+  let n = i + 1, s = ''; while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); }
+  return s;
+}
 const hNorm = h => String(h == null ? '' : h).trim().toLowerCase().replace(/\s+/g, ' ');
 function headerMap(row, T) {
   const h = row.map(hNorm), idx = h.map((_, i) => i);
@@ -339,3 +348,4 @@ export async function loadSet(files, apiKey, onProgress, onBatch) {
   return T;
 }
 export function pruneCache(allFiles) { cachePrune(new Set(allFiles.map(f => f.id + '|' + f.updated + '|' + f.size))); }
+export { parseInto as parseCSVInto };   // tests
