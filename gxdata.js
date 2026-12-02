@@ -1,4 +1,4 @@
-// VERSI: LIVE21 (2026-12-01)
+// VERSI: LIVE22 (2026-12-02)
 // GlobalXtreme BI — Google Sheets data layer.
 // Pushes aggregation into Google's Visualization Query API so the dashboard
 // stays fast as the source sheet grows to a full year of rows.
@@ -152,7 +152,7 @@ function dropPartial(name) {
   [...cache.keys()].forEach(k => { if (k.startsWith(pre) && !k.endsWith('|F')) cache.delete(k); });
 }
 function driveSets() {
-  if (!setsP) setsP = (async () => { CSV = CSV || await import('./gxcsv.js?v=2026-12-02a'); const s = await CSV.listSets(CSV_FOLDER, DRIVE_AUTH); CSV.pruneCache([].concat(s.tickets, s.customers, s.wo, s.wgm || [], s.csat, s.churn || [])); return s; })()
+  if (!setsP) setsP = (async () => { CSV = CSV || await import('./gxcsv.js?v=2026-12-02b'); const s = await CSV.listSets(CSV_FOLDER, DRIVE_AUTH); CSV.pruneCache([].concat(s.tickets, s.customers, s.wo, s.wgm || [], s.csat, s.churn || [])); return s; })()
     .catch(e => { setsP = null; csvInfo.error = e.message; throw e; });
   return setsP;
 }
@@ -192,8 +192,8 @@ export async function churnFiles() {
   try { const s = await driveSets(); return { files: s.churn || [] }; }
   catch (e) { return { files: [], error: e.message }; }
 }
-export async function driveFileText(f) { CSV = CSV || await import('./gxcsv.js?v=2026-12-02a'); return CSV.fileText(f, DRIVE_AUTH); }
-export async function parseCsvText(text) { CSV = CSV || await import('./gxcsv.js?v=2026-12-02a'); return CSV.parseCSV(text); }
+export async function driveFileText(f) { CSV = CSV || await import('./gxcsv.js?v=2026-12-02b'); return CSV.fileText(f, DRIVE_AUTH); }
+export async function parseCsvText(text) { CSV = CSV || await import('./gxcsv.js?v=2026-12-02b'); return CSV.parseCSV(text); }
 export async function woTable() {
   if (!CSV_FOLDER || !driveOn || csvFailed.wo) return null;
   try { return await csvSet('wo', true); } catch (e) { csvFailed.wo = e.message || 'failed'; console.warn('Work order CSV unavailable:', e.message); return null; }
@@ -873,17 +873,14 @@ export async function loadResolution(period, branch) {
 
 /* ---------- 4. CSO workload ---------- */
 
-// Agent of a ticket: CSO (M); from December 2026 the export leaves CSO empty ("-") and names the agent in "Created By".
-async function ticketCol(name) {
-  if (!(CSV_FOLDER && driveOn) || csvFailed.tickets) return null;
-  try { return CSV.colLetter(await csvSet('tickets', false), name); } catch (e) { return null; }
-}
+// Agent of a ticket: CSO (M). The November 2026 export leaves CSO empty ("-") and has the agent in column L
+// ("Created By MyGX App"), which is used then.
 export async function loadAgents(period, branch) {
-  const cb = await ticketCol('Created By'), name = v => { const s = String(v == null ? '' : v).trim(); return s && s !== '-' ? s : ''; };
-  const r = await gviz(TABS.tickets, `select M, ${cb ? cb + ', ' : ''}O, count(B)${W(period, branch)} group by M, ${cb ? cb + ', ' : ''}O`);
+  const name = v => { const s = String(v == null ? '' : v).trim(); return s && s !== '-' ? s : ''; };
+  const r = await gviz(TABS.tickets, `select M, L, O, count(B)${W(period, branch)} group by M, L, O`);
   const by = new Map(); let total = 0, fromCb = 0;
   r.rows.forEach(x => {
-    const m = name(x[0]), c = cb ? name(x[1]) : '', o = x[cb ? 2 : 1], n = num(x[cb ? 3 : 2]), key = m || c;
+    const m = name(x[0]), c = name(x[1]), o = x[2], n = num(x[3]), key = m || c;
     if (!key) return;
     if (!m) fromCb += n;
     const e = by.get(key) || { key, value: 0, complaint: 0, info: 0 };

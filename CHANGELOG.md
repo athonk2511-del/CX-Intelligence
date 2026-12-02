@@ -1,11 +1,11 @@
 # Changelog
 
-## 2026-12-02 a (tiket: kolom Created By)
+## 2026-12-02 b (CSO workload November)
 
 ### Fixed
 
-- Export tiket November 2026 punya kolom baru **Created By** sebelum MyGX App. Kolom setelahnya (CSO, CTSO, Type, Category, Problem, dan seterusnya) terbaca bergeser satu, di semua bulan. Created By sekarang ditaruh di akhir, jadi semua kolom kembali di tempatnya.
-- **CSO workload** (Chat omnichannel) kosong: di export baru kolom CSO berisi "-" dan nama agen ada di Created By. Agen sekarang diambil dari CSO, atau dari Created By kalau CSO kosong.
+- **CSO workload** (Chat omnichannel) kosong untuk November: di export November kolom CSO berisi "-" dan nama agen ada di kolom L **Created By MyGX App**. Agen sekarang diambil dari CSO, atau dari kolom L kalau CSO kosong.
+- Versi a (2026-12-02) mengira "Created By" kolom baru dan memindah urutan kolom. Itu salah baca: "Created By MyGX App" dan "Via Origin" masing-masing satu kolom. Pemindahan itu dibatalkan; susunan kolom tiket tidak berubah sejak Januari 2026, kecuali "Solved by Dispatcher" (sudah ditangani sejak 18 November).
 
 ## 2026-12-01 o (Early stop: tanpa Expiration)
 

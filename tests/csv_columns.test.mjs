@@ -1,20 +1,18 @@
-// Ticket files with and without "Created By", stacked in both orders. Run from the repository root:
-//   /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/csv_columns.test.mjs
+// Ticket files as exported (January layout, and November with "Solved by Dispatcher"), stacked in both orders.
+// Run from the repository root: /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/csv_columns.test.mjs
 globalThis.localStorage = globalThis.localStorage || { getItem: () => null, setItem() {}, removeItem() {} };
 const C = await import('../gxcsv.js');
 let n = 0, bad = 0; const eq = (t, a, b) => { n++; if (JSON.stringify(a) !== JSON.stringify(b)) { bad++; print('FAIL ' + t + '\n  got  ' + JSON.stringify(a) + '\n  want ' + JSON.stringify(b)); } };
-const OLD = ['No.', 'Ticket Number', 'Branch Office', 'Date', 'Customer', 'CID', 'Priority', 'Product', 'Product Variant', 'Phone Number', 'Email', 'MyGX App', 'CSO', 'CTSO', 'Type', 'Category', 'Problem', 'Via', 'Origin', 'Created', 'Send to CTSO', 'Created - Sent to CTSO', '1st CTSO Report', 'Send to CTSO - 1st Report', 'Solved', 'Send to CTSO - Solved', 'Solved by CSO', 'Solved by Billing', 'WO Created', 'WO Number', 'Status', 'Total Reports'];
-const NEW = OLD.slice(0, 11).concat(['Created By']).concat(OLD.slice(11, 27), ['Solved by Dispatcher'], OLD.slice(27));
+const JAN = ['No.', 'Ticket Number', 'Branch Office', 'Date', 'Customer', 'CID', 'Priority', 'Product', 'Product Variant', 'Phone Number', 'Email', 'Created By MyGX App', 'CSO', 'CTSO', 'Type', 'Category', 'Problem', 'Via Origin', 'Created', 'Send to CTSO', 'Created - Sent to CTSO', '1st CTSO Report', 'Send to CTSO - 1st Report', 'Solved', 'Send to CTSO - Solved', 'Solved by CSO', 'Solved by Billing Helpdesk', 'WO Created', 'WO Number', 'Status', 'Total Reports'];
+const NOV = JAN.slice(0, 26).concat(['Solved by Dispatcher'], JAN.slice(26));
 const row = (H, v) => H.map(h => v[h] == null ? '-' : v[h]);
 const csv = (H, rows) => [H].concat(rows).map(r => r.map(x => '"' + x + '"').join(',')).join('\n');
-const fOld = csv(OLD, [row(OLD, { 'No.': '1', 'Ticket Number': 'T1', Date: '05/10/2026', CSO: 'Ani', Type: 'Complaint', Category: 'Internet', Problem: 'No signal' })]);
-const fNew = csv(NEW, [row(NEW, { 'No.': '1', 'Ticket Number': 'T2', Date: '05/11/2026', 'Created By': 'Rian', Type: 'Info', Category: 'Billing', Problem: 'Mechanism', 'Solved by Dispatcher': 'x' })]);
-for (const [name, first, second] of [['new file first', fNew, fOld], ['old file first', fOld, fNew]]) {
+const fJan = csv(JAN, [row(JAN, { 'No.': '1', 'Ticket Number': 'T1', Date: '01/01/2026', CSO: 'Joshua', Type: 'Info', Category: 'Billing', Problem: 'Post Payment', 'Via Origin': 'Web Page', Created: '01/01/2026 00:16:36', 'WO Number': 'WWR-1', Status: 'Closed' })]);
+const fNov = csv(NOV, [row(NOV, { 'No.': '1', 'Ticket Number': 'T2', Date: '01/11/2026', 'Created By MyGX App': 'Rian Priyanto', Type: 'Complaint', Category: 'Internet Problem', Problem: "Can't Access Internet", 'Via Origin': 'Omnichannel Dashboard', Created: '01/11/2026 00:13:44', 'Solved by Dispatcher': 'x', 'WO Number': 'WCM-2', Status: 'Closed' })]);
+for (const [name, first, second] of [['November first', fNov, fJan], ['January first', fJan, fNov]]) {
   const T = { header: null, rows: [], width: 0 };
   await C.parseCSVInto(first, T); await C.parseCSVInto(second, T);
-  const q = s => C.runQuery(T, s).rows;
-  eq(name + ': M O P Q stay CSO, Type, Category, Problem', q('select B, M, O, P, Q order by B').map(r => r.join('|')), ['T1|Ani|Complaint|Internet|No signal', 'T2|-|Info|Billing|Mechanism']);
-  const cb = C.colLetter(T, 'created by');
-  eq(name + ': Created By at the end', [cb >= 'AF' && cb.length === 2, q('select B, ' + cb + ' order by B').map(r => r[1] == null ? '' : r[1])], [true, ['', 'Rian']]);
+  eq(name + ': L M O P Q R S AC AD in place', C.runQuery(T, 'select B, L, M, O, P, Q, R, S, AC, AD order by B').rows.map(r => r.join('|')),
+    ['T1|-|Joshua|Info|Billing|Post Payment|Web Page|01/01/2026 00:16:36|WWR-1|Closed', "T2|Rian Priyanto|-|Complaint|Internet Problem|Can't Access Internet|Omnichannel Dashboard|01/11/2026 00:13:44|WCM-2|Closed"]);
 }
 print((n - bad) + ' of ' + n + ' checks passed');

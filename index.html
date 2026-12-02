@@ -287,7 +287,7 @@ class Component extends DCLogic {
     window.addEventListener('keydown', this.onUndoKey);
     document.addEventListener('fullscreenchange', this.onFsChange);
     try {
-      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-02a'), import('./gxcharts-v2.js?v=2026-12-01n')]);
+      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-02b'), import('./gxcharts-v2.js?v=2026-12-01n')]);
       this.D = D; this.charts = C.makeCharts(React); this.PAL = C.PALETTE;
       D.setSheetUrl(this.props.sheetUrl);
       if (D.onCsvProgress) this.offCsv = D.onCsvProgress(ev => this.onCsvBatch(ev));
@@ -2952,7 +2952,7 @@ class Component extends DCLogic {
         body: this.table(['Agent', 'Tickets', 'Complaints', 'Info', 'Complaint share', 'vs team average'],
           a.list.map(x => [x.key, D.fmtInt(x.value), D.fmtInt(x.complaint), D.fmtInt(x.info), D.fmtPct(x.complaintShare),
             (x.value >= a.avg ? '+' : '') + D.fmtInt(x.value - a.avg)]), { maxHeight: 420, minWidth: 640 }),
-        note: 'Agent = the CSO column of the ticket. Ticket exports from November 2026 leave CSO empty and name the agent in Created By, which is used then' + (a.fromCreatedBy ? ' (' + D.fmtInt(a.fromCreatedBy) + ' tickets in this view).' : '.'),
+        note: 'Agent = the CSO column of the ticket. Ticket exports from November 2026 leave CSO empty and name the agent in Created By MyGX App, which is used then' + (a.fromCreatedBy ? ' (' + D.fmtInt(a.fromCreatedBy) + ' tickets in this view).' : '.'),
       }),
     ];
     return { kpis, cards };
