@@ -1,0 +1,522 @@
+{
+  "info": {
+    "_postman_id": "5b0c7d1e-1d2a-4c55-9e0e-1d5c1d2a0001",
+    "name": "IDS Schedule API (CX Intelligence)",
+    "description": "API baca (read-only) urutan kunjungan Work Order **WWR dan WCM** dari IDS (CX Intelligence): urutan per team, ETA, jendela ETA, jarak, waktu tempuh, check-in/out, konfirmasi pelanggan, catatan dispatcher.\n\nBentuknya mengikuti API Work Order GX One (`/api/partner/v3/work-orders`). Field yang sama memakai nama yang sama; data khusus IDS ada di blok `ids`.\n\n## Autentikasi\nHeader `Authorization: {{ids_token}}` (boleh juga `Bearer {{ids_token}}`). Token diberikan admin CX lewat jalur pribadi. Token **tidak boleh** dikirim di URL: request dengan `key=` atau `token=` di URL ditolak (400).\n\n## Variabel\n- `baseUrl`: alamat gateway, misalnya `https://gx-ids-api.<akun>.workers.dev`\n- `ids_token`: token dari admin CX\n\n## Kode status\nHTTP status sama dengan `status.code` di body: 200 OK · 400 parameter salah · 401 token salah atau tidak ada · 404 path atau WO tidak ditemukan · 405 method selain GET · 502 proxy IDS tidak bisa dihubungi.\n\n## Format waktu\n`dd/MM/yyyy HH:mm:ss`, waktu lokal cabang (WITA: Bali, Balikpapan, Samarinda; WIB: Malang, Jakarta).\n\n## Blok `ids`\n| Field | Arti |\n| --- | --- |\n| `status.code` | `scheduled` terjadwal · `late` lewat ETA belum check-in · `onway` dalam perjalanan · `onsite` di lokasi · `done` selesai · `mass` tertunda gangguan massal · `break` tertunda istirahat · `resched` pelanggan minta jadwal ulang · `next` ditunda H+1 · `cancel` dibatalkan di IDS |\n| `sequence`, `totalStops` | Urutan kunjungan dalam team, dan jumlah stop team itu |\n| `jobsBefore` | WO sebelum ini yang belum selesai |\n| `team` | Nomor, nama, area, teknisi, hub berangkat, jam shift, jam makan siang |\n| `eta`, `estimatedFinish` | Perkiraan tiba dan selesai |\n| `etaWindow` | Jendela 2 jam untuk pelanggan |\n| `workMinutes` | Perkiraan lama pekerjaan |\n| `travel` | Dari mana (WO sebelumnya atau hub), menit tempuh, km. `source`: `road` (rute jalan) atau `estimate` |\n| `previousNumber`, `nextNumber` | WO sebelum dan sesudahnya di rute |\n| `checkIn`, `checkOut` | Dari tracker atau GX One |\n| `customerConfirmation` | `none`, `ok`, `noresp`, `resched`, `cancel` |\n| `dispatcherNote` | Catatan dispatcher |\n| `teamMembersInGxOne` | Anggota team yang tercatat di WO GX One |\n| `deferredReason` | Untuk H+1: `customer`, `pending`, `internal`, `manual` |\n| `newToday` | WO masuk setelah plan dibuat dan belum dicek dispatcher |\n| `warnings` | Catatan dari board (SLA, VIP, terlambat, makan siang) |\n| `navigationUrl` | Link Google Maps ke lokasi |\n| `updatedAt`, `fresh` | Kapan jadwal terakhir dikirim IDS. `fresh: false` = jadwal hari ini lebih dari 30 menit tidak diperbarui; tampilkan peringatan ke teknisi |\n\n## Pemakaian\n- Panggil dari server GX One, **jangan** dari HP teknisi. Saran polling: tiap 1–2 menit.\n- Jadwal dihitung di layar IDS dan dikirim saat ada perubahan, minimal tiap 5 menit. Jadwal besok tersedia setelah dispatcher membuka tampilan Besok.\n- API ini hanya membaca. Check-in, check-out dan urutan tetap diubah lewat GX One atau IDS.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "apikey",
+    "apikey": [
+      {
+        "key": "key",
+        "value": "Authorization",
+        "type": "string"
+      },
+      {
+        "key": "value",
+        "value": "{{ids_token}}",
+        "type": "string"
+      },
+      {
+        "key": "in",
+        "value": "header",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "Work Orders",
+      "item": [
+        {
+          "name": "Get All Work Orders (IDS schedule)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/work-orders?typeCodes=WWR,WCM&page=1&limit=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "work-orders"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "02/12/2026",
+                  "description": "Tanggal jadwal, `dd/MM/yyyy` atau `yyyy-MM-dd`. Default: hari ini (WITA).",
+                  "disabled": true
+                },
+                {
+                  "key": "typeCodes",
+                  "value": "WWR,WCM",
+                  "description": "Jenis WO, pisahkan dengan koma. Default: keduanya."
+                },
+                {
+                  "key": "companyOffice",
+                  "value": "Bali",
+                  "description": "Cabang (cukup sebagian nama).",
+                  "disabled": true
+                },
+                {
+                  "key": "employeeId",
+                  "value": "GX0101",
+                  "description": "Hanya rute team tempat teknisi ini terhubung, ditambah WO yang ditugaskan ke dia di GX One.",
+                  "disabled": true
+                },
+                {
+                  "key": "team",
+                  "value": "1",
+                  "description": "Nomor team di IDS.",
+                  "disabled": true
+                },
+                {
+                  "key": "status",
+                  "value": "scheduled,onway",
+                  "description": "Kode `ids.status.code`, pisahkan dengan koma.",
+                  "disabled": true
+                },
+                {
+                  "key": "includeDeferred",
+                  "value": "true",
+                  "description": "`false` = tanpa WO H+1. Default: `true`.",
+                  "disabled": true
+                },
+                {
+                  "key": "includeCancelled",
+                  "value": "false",
+                  "description": "`true` = ikut WO yang dibatalkan di IDS. Default: `false`.",
+                  "disabled": true
+                },
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Halaman. Default 1."
+                },
+                {
+                  "key": "limit",
+                  "value": "100",
+                  "description": "Jumlah per halaman. Default 100, maksimal 500."
+                }
+              ]
+            },
+            "description": "Daftar urutan kunjungan WO WWR dan WCM dari IDS, urut per jenis, cabang, team, lalu nomor urut (`ids.sequence`). WO H+1 ada di akhir.\n\nContoh rute satu teknisi hari ini: aktifkan `employeeId`."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/work-orders?typeCodes=WWR,WCM&page=1&limit=100",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "work-orders"
+                  ],
+                  "query": [
+                    {
+                      "key": "date",
+                      "value": "02/12/2026",
+                      "description": "Tanggal jadwal, `dd/MM/yyyy` atau `yyyy-MM-dd`. Default: hari ini (WITA).",
+                      "disabled": true
+                    },
+                    {
+                      "key": "typeCodes",
+                      "value": "WWR,WCM",
+                      "description": "Jenis WO, pisahkan dengan koma. Default: keduanya."
+                    },
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "description": "Halaman. Default 1."
+                    },
+                    {
+                      "key": "limit",
+                      "value": "100",
+                      "description": "Jumlah per halaman. Default 100, maksimal 500."
+                    }
+                  ]
+                },
+                "description": ""
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"status\": {\n    \"code\": 200,\n    \"message\": \"OK\"\n  },\n  \"result\": [\n    {\n      \"number\": \"WWR-11261835787801\",\n      \"type\": {\n        \"code\": \"WWR\",\n        \"name\": \"Wiredown\"\n      },\n      \"status\": {\n        \"name\": \"Open\"\n      },\n      \"report\": {\n        \"status\": {\n          \"name\": \"Open\"\n        }\n      },\n      \"priority\": {\n        \"name\": \"VIP\"\n      },\n      \"category\": {\n        \"name\": \"Wiredown\"\n      },\n      \"problem\": \"LOS\",\n      \"companyOffice\": {\n        \"name\": \"GlobalXtreme Bali\"\n      },\n      \"area\": \"Kerobokan Kelod\",\n      \"date\": \"02/12/2026\",\n      \"createdAt\": \"02/12/2026 07:12:00\",\n      \"latitude\": -8.6512,\n      \"longitude\": 115.1634,\n      \"serviceLocation\": {\n        \"circuitId\": \"250 130 403\",\n        \"userId\": \"budiG1A\",\n        \"holderName\": \"Budi\",\n        \"packageName\": \"Lite 300\",\n        \"productVariant\": {\n          \"alias\": \"Lite 300\",\n          \"product\": {\n            \"name\": \"Lite\"\n          }\n        },\n        \"status\": {\n          \"name\": \"Active\"\n        }\n      },\n      \"technician\": {\n        \"employeeId\": \"GX0101\",\n        \"fullName\": \"Awa Saputra\"\n      },\n      \"technicians\": [\n        {\n          \"employeeId\": \"GX0101\",\n          \"fullName\": \"Awa Saputra\",\n          \"primary\": true\n        },\n        {\n          \"employeeId\": \"GX0102\",\n          \"fullName\": \"Ahmad Basit\",\n          \"primary\": false\n        }\n      ],\n      \"ids\": {\n        \"date\": \"02/12/2026\",\n        \"status\": {\n          \"code\": \"scheduled\",\n          \"name\": \"Terjadwal\"\n        },\n        \"sequence\": 2,\n        \"totalStops\": 7,\n        \"jobsBefore\": 1,\n        \"team\": {\n          \"number\": 1,\n          \"name\": \"Awa & Ahmad\",\n          \"area\": \"Kerobokan\",\n          \"technicians\": [\n            {\n              \"employeeId\": \"GX0101\",\n              \"fullName\": \"Awa Saputra\",\n              \"primary\": true\n            }\n          ],\n          \"hub\": {\n            \"name\": \"GlobalXtreme HQ\",\n            \"latitude\": -8.6638,\n            \"longitude\": 115.1674\n          },\n          \"shiftStart\": \"09:00\",\n          \"shiftEnd\": \"17:00\",\n          \"lunch\": {\n            \"from\": \"12:00\",\n            \"to\": \"13:00\"\n          }\n        },\n        \"eta\": \"02/12/2026 10:31:00\",\n        \"etaWindow\": {\n          \"from\": \"10:35\",\n          \"to\": \"12:35\",\n          \"timezone\": \"WITA\"\n        },\n        \"estimatedFinish\": \"02/12/2026 11:16:00\",\n        \"workMinutes\": 45,\n        \"travel\": {\n          \"from\": {\n            \"kind\": \"workOrder\",\n            \"number\": \"WWR-11261835787700\",\n            \"latitude\": -8.65,\n            \"longitude\": 115.16\n          },\n          \"driveMinutes\": 26,\n          \"distanceKm\": 8.2,\n          \"source\": \"road\"\n        },\n        \"previousNumber\": \"WWR-11261835787700\",\n        \"nextNumber\": \"WCM-11261835787900\",\n        \"checkIn\": null,\n        \"checkOut\": null,\n        \"customerConfirmation\": {\n          \"code\": \"ok\",\n          \"name\": \"Dikonfirmasi pelanggan\"\n        },\n        \"dispatcherNote\": {\n          \"text\": \"Bawa ONT cadangan\",\n          \"by\": \"Andry\",\n          \"at\": \"02/12/2026 08:00:00\"\n        },\n        \"teamMembersInGxOne\": [\n          {\n            \"fullName\": \"Ahmad Basit\",\n            \"employeeId\": \"GX0102\"\n          }\n        ],\n        \"deferredReason\": null,\n        \"newToday\": true,\n        \"warnings\": [\n          \"Lunch 12:00–13:00 included\"\n        ],\n        \"navigationUrl\": \"https://www.google.com/maps/dir/?api=1&destination=-8.6512,115.1634\",\n        \"updatedAt\": \"02/12/2026 10:02:14\",\n        \"fresh\": true\n      }\n    }\n  ],\n  \"pagination\": {\n    \"page\": 1,\n    \"limit\": 100,\n    \"total\": 1,\n    \"totalPage\": 1\n  }\n}"
+            },
+            {
+              "name": "200 OK, jadwal kosong",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/work-orders?date=02/12/2026",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "work-orders"
+                  ],
+                  "query": [
+                    {
+                      "key": "date",
+                      "value": "02/12/2026",
+                      "description": "Tanggal jadwal, `dd/MM/yyyy` atau `yyyy-MM-dd`. Default: hari ini (WITA).",
+                      "disabled": false
+                    }
+                  ]
+                },
+                "description": ""
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"status\": {\n    \"code\": 200,\n    \"message\": \"No work orders in the IDS schedule for this query\"\n  },\n  \"result\": [],\n  \"pagination\": {\n    \"page\": 1,\n    \"limit\": 100,\n    \"total\": 0,\n    \"totalPage\": 0\n  }\n}"
+            },
+            {
+              "name": "400 Tanggal salah",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/work-orders?date=besok",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "work-orders"
+                  ],
+                  "query": [
+                    {
+                      "key": "date",
+                      "value": "besok"
+                    }
+                  ]
+                },
+                "description": ""
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"status\": {\n    \"code\": 400,\n    \"message\": \"date must be dd/MM/yyyy or yyyy-MM-dd\"\n  },\n  \"result\": null\n}"
+            },
+            {
+              "name": "401 Token salah",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/work-orders",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "work-orders"
+                  ]
+                },
+                "description": ""
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"status\": {\n    \"code\": 401,\n    \"message\": \"Unauthorized\"\n  },\n  \"result\": null\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get Work Orders by CID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/work-orders/cid/:cid",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "work-orders",
+                "cid",
+                ":cid"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "02/12/2026",
+                  "description": "Tanggal jadwal, `dd/MM/yyyy` atau `yyyy-MM-dd`. Default: hari ini (WITA).",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "cid",
+                  "value": "250 130 403",
+                  "description": "Circuit ID pelanggan. Spasi boleh ada atau tidak."
+                }
+              ]
+            },
+            "description": "WO di jadwal IDS untuk satu pelanggan (circuit ID). Bentuk jawaban sama dengan daftar."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/work-orders/cid/:cid",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "work-orders",
+                    "cid",
+                    ":cid"
+                  ],
+                  "variable": [
+                    {
+                      "key": "cid",
+                      "value": "250 130 403",
+                      "description": "Circuit ID pelanggan. Spasi boleh ada atau tidak."
+                    }
+                  ]
+                },
+                "description": ""
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"status\": {\n    \"code\": 200,\n    \"message\": \"OK\"\n  },\n  \"result\": [\n    {\n      \"number\": \"WWR-11261835787801\",\n      \"type\": {\n        \"code\": \"WWR\",\n        \"name\": \"Wiredown\"\n      },\n      \"status\": {\n        \"name\": \"Open\"\n      },\n      \"report\": {\n        \"status\": {\n          \"name\": \"Open\"\n        }\n      },\n      \"priority\": {\n        \"name\": \"VIP\"\n      },\n      \"category\": {\n        \"name\": \"Wiredown\"\n      },\n      \"problem\": \"LOS\",\n      \"companyOffice\": {\n        \"name\": \"GlobalXtreme Bali\"\n      },\n      \"area\": \"Kerobokan Kelod\",\n      \"date\": \"02/12/2026\",\n      \"createdAt\": \"02/12/2026 07:12:00\",\n      \"latitude\": -8.6512,\n      \"longitude\": 115.1634,\n      \"serviceLocation\": {\n        \"circuitId\": \"250 130 403\",\n        \"userId\": \"budiG1A\",\n        \"holderName\": \"Budi\",\n        \"packageName\": \"Lite 300\",\n        \"productVariant\": {\n          \"alias\": \"Lite 300\",\n          \"product\": {\n            \"name\": \"Lite\"\n          }\n        },\n        \"status\": {\n          \"name\": \"Active\"\n        }\n      },\n      \"technician\": {\n        \"employeeId\": \"GX0101\",\n        \"fullName\": \"Awa Saputra\"\n      },\n      \"technicians\": [\n        {\n          \"employeeId\": \"GX0101\",\n          \"fullName\": \"Awa Saputra\",\n          \"primary\": true\n        },\n        {\n          \"employeeId\": \"GX0102\",\n          \"fullName\": \"Ahmad Basit\",\n          \"primary\": false\n        }\n      ],\n      \"ids\": {\n        \"date\": \"02/12/2026\",\n        \"status\": {\n          \"code\": \"scheduled\",\n          \"name\": \"Terjadwal\"\n        },\n        \"sequence\": 2,\n        \"totalStops\": 7,\n        \"jobsBefore\": 1,\n        \"team\": {\n          \"number\": 1,\n          \"name\": \"Awa & Ahmad\",\n          \"area\": \"Kerobokan\",\n          \"technicians\": [\n            {\n              \"employeeId\": \"GX0101\",\n              \"fullName\": \"Awa Saputra\",\n              \"primary\": true\n            }\n          ],\n          \"hub\": {\n            \"name\": \"GlobalXtreme HQ\",\n            \"latitude\": -8.6638,\n            \"longitude\": 115.1674\n          },\n          \"shiftStart\": \"09:00\",\n          \"shiftEnd\": \"17:00\",\n          \"lunch\": {\n            \"from\": \"12:00\",\n            \"to\": \"13:00\"\n          }\n        },\n        \"eta\": \"02/12/2026 10:31:00\",\n        \"etaWindow\": {\n          \"from\": \"10:35\",\n          \"to\": \"12:35\",\n          \"timezone\": \"WITA\"\n        },\n        \"estimatedFinish\": \"02/12/2026 11:16:00\",\n        \"workMinutes\": 45,\n        \"travel\": {\n          \"from\": {\n            \"kind\": \"workOrder\",\n            \"number\": \"WWR-11261835787700\",\n            \"latitude\": -8.65,\n            \"longitude\": 115.16\n          },\n          \"driveMinutes\": 26,\n          \"distanceKm\": 8.2,\n          \"source\": \"road\"\n        },\n        \"previousNumber\": \"WWR-11261835787700\",\n        \"nextNumber\": \"WCM-11261835787900\",\n        \"checkIn\": null,\n        \"checkOut\": null,\n        \"customerConfirmation\": {\n          \"code\": \"ok\",\n          \"name\": \"Dikonfirmasi pelanggan\"\n        },\n        \"dispatcherNote\": {\n          \"text\": \"Bawa ONT cadangan\",\n          \"by\": \"Andry\",\n          \"at\": \"02/12/2026 08:00:00\"\n        },\n        \"teamMembersInGxOne\": [\n          {\n            \"fullName\": \"Ahmad Basit\",\n            \"employeeId\": \"GX0102\"\n          }\n        ],\n        \"deferredReason\": null,\n        \"newToday\": true,\n        \"warnings\": [\n          \"Lunch 12:00–13:00 included\"\n        ],\n        \"navigationUrl\": \"https://www.google.com/maps/dir/?api=1&destination=-8.6512,115.1634\",\n        \"updatedAt\": \"02/12/2026 10:02:14\",\n        \"fresh\": true\n      }\n    }\n  ],\n  \"pagination\": {\n    \"page\": 1,\n    \"limit\": 100,\n    \"total\": 1,\n    \"totalPage\": 1\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get Work Order by Number",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/work-orders/:woNumber",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "work-orders",
+                ":woNumber"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "02/12/2026",
+                  "description": "Tanggal jadwal, `dd/MM/yyyy` atau `yyyy-MM-dd`. Default: hari ini (WITA).",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "woNumber",
+                  "value": "WWR-11261835787801",
+                  "description": "Nomor WO GX One."
+                }
+              ]
+            },
+            "description": "Satu WO. `result` berupa satu objek, seperti API GX One. 404 kalau WO tidak ada di jadwal IDS tanggal itu."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/work-orders/:woNumber",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "work-orders",
+                    ":woNumber"
+                  ],
+                  "variable": [
+                    {
+                      "key": "woNumber",
+                      "value": "WWR-11261835787801",
+                      "description": "Nomor WO GX One."
+                    }
+                  ]
+                },
+                "description": ""
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"status\": {\n    \"code\": 200,\n    \"message\": \"OK\"\n  },\n  \"result\": {\n    \"number\": \"WWR-11261835787801\",\n    \"type\": {\n      \"code\": \"WWR\",\n      \"name\": \"Wiredown\"\n    },\n    \"status\": {\n      \"name\": \"Open\"\n    },\n    \"report\": {\n      \"status\": {\n        \"name\": \"Open\"\n      }\n    },\n    \"priority\": {\n      \"name\": \"VIP\"\n    },\n    \"category\": {\n      \"name\": \"Wiredown\"\n    },\n    \"problem\": \"LOS\",\n    \"companyOffice\": {\n      \"name\": \"GlobalXtreme Bali\"\n    },\n    \"area\": \"Kerobokan Kelod\",\n    \"date\": \"02/12/2026\",\n    \"createdAt\": \"02/12/2026 07:12:00\",\n    \"latitude\": -8.6512,\n    \"longitude\": 115.1634,\n    \"serviceLocation\": {\n      \"circuitId\": \"250 130 403\",\n      \"userId\": \"budiG1A\",\n      \"holderName\": \"Budi\",\n      \"packageName\": \"Lite 300\",\n      \"productVariant\": {\n        \"alias\": \"Lite 300\",\n        \"product\": {\n          \"name\": \"Lite\"\n        }\n      },\n      \"status\": {\n        \"name\": \"Active\"\n      }\n    },\n    \"technician\": {\n      \"employeeId\": \"GX0101\",\n      \"fullName\": \"Awa Saputra\"\n    },\n    \"technicians\": [\n      {\n        \"employeeId\": \"GX0101\",\n        \"fullName\": \"Awa Saputra\",\n        \"primary\": true\n      },\n      {\n        \"employeeId\": \"GX0102\",\n        \"fullName\": \"Ahmad Basit\",\n        \"primary\": false\n      }\n    ],\n    \"ids\": {\n      \"date\": \"02/12/2026\",\n      \"status\": {\n        \"code\": \"scheduled\",\n        \"name\": \"Terjadwal\"\n      },\n      \"sequence\": 2,\n      \"totalStops\": 7,\n      \"jobsBefore\": 1,\n      \"team\": {\n        \"number\": 1,\n        \"name\": \"Awa & Ahmad\",\n        \"area\": \"Kerobokan\",\n        \"technicians\": [\n          {\n            \"employeeId\": \"GX0101\",\n            \"fullName\": \"Awa Saputra\",\n            \"primary\": true\n          }\n        ],\n        \"hub\": {\n          \"name\": \"GlobalXtreme HQ\",\n          \"latitude\": -8.6638,\n          \"longitude\": 115.1674\n        },\n        \"shiftStart\": \"09:00\",\n        \"shiftEnd\": \"17:00\",\n        \"lunch\": {\n          \"from\": \"12:00\",\n          \"to\": \"13:00\"\n        }\n      },\n      \"eta\": \"02/12/2026 10:31:00\",\n      \"etaWindow\": {\n        \"from\": \"10:35\",\n        \"to\": \"12:35\",\n        \"timezone\": \"WITA\"\n      },\n      \"estimatedFinish\": \"02/12/2026 11:16:00\",\n      \"workMinutes\": 45,\n      \"travel\": {\n        \"from\": {\n          \"kind\": \"workOrder\",\n          \"number\": \"WWR-11261835787700\",\n          \"latitude\": -8.65,\n          \"longitude\": 115.16\n        },\n        \"driveMinutes\": 26,\n        \"distanceKm\": 8.2,\n        \"source\": \"road\"\n      },\n      \"previousNumber\": \"WWR-11261835787700\",\n      \"nextNumber\": \"WCM-11261835787900\",\n      \"checkIn\": null,\n      \"checkOut\": null,\n      \"customerConfirmation\": {\n        \"code\": \"ok\",\n        \"name\": \"Dikonfirmasi pelanggan\"\n      },\n      \"dispatcherNote\": {\n        \"text\": \"Bawa ONT cadangan\",\n        \"by\": \"Andry\",\n        \"at\": \"02/12/2026 08:00:00\"\n      },\n      \"teamMembersInGxOne\": [\n        {\n          \"fullName\": \"Ahmad Basit\",\n          \"employeeId\": \"GX0102\"\n        }\n      ],\n      \"deferredReason\": null,\n      \"newToday\": true,\n      \"warnings\": [\n        \"Lunch 12:00–13:00 included\"\n      ],\n      \"navigationUrl\": \"https://www.google.com/maps/dir/?api=1&destination=-8.6512,115.1634\",\n      \"updatedAt\": \"02/12/2026 10:02:14\",\n      \"fresh\": true\n    }\n  }\n}"
+            },
+            {
+              "name": "404 WO tidak ada di jadwal",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/work-orders/:woNumber",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "work-orders",
+                    ":woNumber"
+                  ],
+                  "variable": [
+                    {
+                      "key": "woNumber",
+                      "value": "WWR-0000"
+                    }
+                  ]
+                },
+                "description": ""
+              },
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"status\": {\n    \"code\": 404,\n    \"message\": \"Work order WWR-0000 is not in the IDS schedule of 02/12/2026\"\n  },\n  \"result\": null\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Health check",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "auth": {
+          "type": "noauth"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/health",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "health"
+          ]
+        },
+        "description": "Cek gateway hidup. Tanpa token."
+      },
+      "response": [
+        {
+          "name": "200 OK",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "noauth"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "health"
+              ]
+            },
+            "description": "Cek gateway hidup. Tanpa token."
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json; charset=utf-8"
+            }
+          ],
+          "body": "{\n  \"status\": {\n    \"code\": 200,\n    \"message\": \"OK\"\n  },\n  \"result\": null\n}"
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://gx-ids-api.YOUR-ACCOUNT.workers.dev",
+      "type": "string"
+    },
+    {
+      "key": "ids_token",
+      "value": "",
+      "type": "string"
+    }
+  ]
+}

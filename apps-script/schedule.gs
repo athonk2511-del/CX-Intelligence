@@ -1,21 +1,21 @@
-/* VERSI: LIVE25 (2026-12-02) */
+/* VERSI: LIVE26 (2026-12-02) */
 /* CX Intelligence — IDS schedule API for GX One and the GX Technician app.
  *
  * Add this file to the proxy project (+ → Script, name it "schedule"). It needs roles.gs LIVE23. See SCHEDULE_API.md.
  *
  * Every open IDS screen sends the route of each team (POST action "sched"): order, ETA, finish, drive time and distance
  * from the previous stop, check-in and check-out, customer confirmation, dispatcher note and warnings. GX One reads it in
- * the shape of its own work-order API:
+ * the shape of its own work-order API, through the IDS API gateway (gateway/ids-api-worker.js, a Cloudflare Worker):
  *
- *   GET <web app URL>?action=schedule&path=work-orders&key=<GX_SCHEDULE_KEY>&date=02/12/2026&typeCodes=WWR,WCM&employeeId=...
- *   GET <web app URL>?action=schedule&path=work-orders/cid/<CID>&key=...
- *   GET <web app URL>?action=schedule&path=work-orders/<WO number>&key=...
- *   (&cid= and &number= work too). A path after /exec (…/exec/work-orders) makes Google ask for a sign-in, so the path
- *   travels as the "path" parameter.
+ *   GET https://<gateway>/api/v1/work-orders?date=02/12/2026&typeCodes=WWR,WCM&employeeId=...   Authorization: <GX_SCHEDULE_KEY>
+ *   GET https://<gateway>/api/v1/work-orders/cid/<CID>
+ *   GET https://<gateway>/api/v1/work-orders/<WO number>
+ *
+ * Apps Script cannot read request headers, so the gateway reads the Authorization header and posts
+ * { action: "schedule", token, path, query } here (gxSchedApiPost_). The token never travels in a URL. A GET with the
+ * token in the query string is refused. The gateway turns status.code into the HTTP status.
  *
  * Answer: { status: { code, message }, result: [...] or {...}, pagination: { page, limit, total, totalPage } }.
- * Apps Script cannot read request headers, so the key goes in the query string, and the HTTP status is always 200:
- * read status.code. A "Bearer " prefix on the key is accepted.
  *
  * Script properties used:
  *   GX_SCHEDULE_KEY   Secret key for GX One. Made by gxScheduleKey() (run it once in the editor).
@@ -201,12 +201,22 @@ function gxSchDate_(v, now) {
   m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s); if (m) return s;
   return s ? null : Utilities.formatDate(new Date(now), 'Asia/Makassar', 'yyyy-MM-dd');
 }
+// From the gateway (doPost): token from the Authorization header, path and query string of the request.
+function gxSchedApiPost_(req) {
+  const q = req && req.query && typeof req.query === 'object' ? req.query : {}, p = {};
+  Object.keys(q).forEach(function (k) { if (k !== 'key' && k !== 'path' && k !== 'action' && q[k] != null) p[k] = String(q[k]); });
+  p.key = String((req && req.token) || '');
+  p.path = String((req && req.path) || 'work-orders');
+  return gxSchedApi_({ parameter: p, viaGateway: true });
+}
 function gxSchedApi_(e) {
+  if (!e || e.viaGateway !== true)
+    return gxSchOut_(400, 'Use the IDS API gateway and send the token in the Authorization header. A token in the URL is not accepted.', null);
   const p = (e && e.parameter) || {}, now = Date.now(), key = String(p.key || '').trim().replace(/^bearer\s+/i, ''), sk = PropertiesService.getScriptProperties().getProperty('GX_SCHEDULE_KEY') || '';
   let ok = !!sk && key === sk;
   if (!ok) { const u = gxUser_(key); ok = !!u && u.role === 'admin'; }
   if (!ok) return gxSchOut_(401, 'Unauthorized', null);
-  const path = String(p.path || (e && e.pathInfo) || '').replace(/^\/+|\/+$/g, ''), seg = path.split('/');
+  const path = String(p.path || '').replace(/^\/+|\/+$/g, ''), seg = path.split('/');
   const cid = seg[0] === 'work-orders' && seg[1] === 'cid' ? decodeURIComponent(seg[2] || '') : String(p.cid || '');
   const number = seg[0] === 'work-orders' && seg[1] && seg[1] !== 'cid' ? decodeURIComponent(seg[1]) : String(p.number || p.woNumber || '');
   const date = gxSchDate_(p.date, now);

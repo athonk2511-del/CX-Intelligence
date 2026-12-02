@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-02 e (API jadwal: token di header Authorization, dokumentasi Postman)
+
+### Changed
+
+- API jadwal untuk GX One sekarang lewat gateway Cloudflare Worker (`gateway/ids-api-worker.js`): `GET /api/v1/work-orders`, `/api/v1/work-orders/cid/:cid`, `/api/v1/work-orders/:woNumber`, dengan token di header `Authorization`. HTTP status mengikuti `status.code`.
+- Gateway meneruskan token ke proxy di body POST (`action: schedule`). Proxy menolak token di URL (GET `?action=schedule&key=` sekarang 400). Gateway juga menolak `?key=` dan `?token=`.
+- roles.gs dan schedule.gs LIVE26.
+
+### Added
+
+- Dokumentasi Postman: `postman/IDS_Schedule_API.postman_collection.json` dan environment-nya, dengan contoh jawaban 200, 400, 401, 404.
+
 ## 2026-12-02 d (API jadwal: dokumentasi untuk tim IT GX One)
 
 ### Changed

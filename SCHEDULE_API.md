@@ -4,44 +4,52 @@ API baca (read-only) yang memberikan urutan kunjungan Work Order **WWR dan WCM**
 
 Bentuknya mengikuti API Work Order GX One (`/api/partner/v3/work-orders`). Field yang sama dengan GX One memakai nama yang sama. Data khusus IDS ada di blok `ids`.
 
-Alur: **IDS → GX One (server) → aplikasi GX Technician.** Kunci API hanya untuk server GX One, jangan ditanam di aplikasi mobile.
+Alur: **IDS → GX One (server) → aplikasi GX Technician.** Token hanya untuk server GX One, jangan ditanam di aplikasi mobile.
+
+Dokumentasi Postman: import `postman/IDS_Schedule_API.postman_collection.json` (dan `postman/IDS_Schedule_API.postman_environment.json`) ke Postman. Isi variabel `baseUrl` dan `ids_token`.
 
 ## 1. Pasang (admin, sekali saja)
 
+Apps Script tidak bisa membaca header HTTP. Karena itu ada **gateway** kecil (Cloudflare Worker, gratis) di depan proxy: gateway membaca header `Authorization`, lalu meneruskan token ke proxy di dalam body POST. Token tidak pernah ada di URL.
+
 1. Upload isi zip ke GitHub seperti biasa.
 2. Apps Script proxy:
-   - ganti isi file **roles** dengan `apps-script/roles.gs` (baris pertama `LIVE23`)
-   - **+ → Script**, nama `schedule`, tempel isi `apps-script/schedule.gs`
+   - ganti isi file **roles** dengan `apps-script/roles.gs` (baris pertama `LIVE26`)
+   - ganti isi file **schedule** dengan `apps-script/schedule.gs` (baris pertama `LIVE26`; kalau belum ada: **+ → Script**, nama `schedule`)
    - Cmd + S
 3. **Deploy → Manage deployments → Edit → New version → Deploy.** URL web app tetap sama.
-4. Pilih file **schedule**, fungsi **gxScheduleKey** → **Run**. Log menampilkan `GX_SCHEDULE_KEY`. Kirim kunci itu ke tim GX One lewat jalur pribadi.
-5. Reload semua layar IDS. Tunggu 1 menit, lalu jalankan **gxScheduleTest**. Log harus menampilkan jumlah WO per cabang, misalnya `WWR · GlobalXtreme Bali · 02/12/2026: 187 WO di 12 team, 20 H+1`.
+4. Pilih file **schedule**, fungsi **gxScheduleKey** → **Run**. Log menampilkan `GX_SCHEDULE_KEY`. Itu token untuk GX One.
+5. Gateway (Cloudflare):
+   - Daftar/masuk di dash.cloudflare.com (akun gratis).
+   - **Workers & Pages → Create → Create Worker**, nama `gx-ids-api` → **Deploy**.
+   - **Edit code**, hapus isi bawaan, tempel isi `gateway/ids-api-worker.js` → **Deploy**.
+   - Alamat gateway tampil di atas, misalnya `https://gx-ids-api.<akun>.workers.dev`. Buka `<alamat>/api/v1/health` di browser: harus muncul `"code":200`.
+6. Reload semua layar IDS. Tunggu 1 menit, lalu jalankan **gxScheduleTest**. Log harus menampilkan jumlah WO per cabang.
+7. Kirim ke tim GX One: alamat gateway, file Postman, dan token (lewat jalur pribadi).
 
-Ganti kunci: jalankan **gxScheduleKeyNew** (kunci lama langsung tidak berlaku).
+Ganti token: jalankan **gxScheduleKeyNew** (token lama langsung tidak berlaku).
 
 ## 2. Endpoint
 
-Base URL: `https://script.google.com/macros/s/AKfycbweJLkjh789z2UXN9kI1qOlhfL1Lyr2UZgcNoqi2toYCqHNcqCaUeSfK13IsDukv8df/exec`
+Base URL: alamat gateway, misalnya `https://gx-ids-api.<akun>.workers.dev`.
 
-Token = `GX_SCHEDULE_KEY` dari langkah 1, dikirim sebagai parameter `key`.
+Header: `Authorization: {{ids_token}}` (boleh juga `Bearer {{ids_token}}`).
 
 ```bash
-curl -L --request GET 'https://script.google.com/macros/s/AKfycbweJLkjh789z2UXN9kI1qOlhfL1Lyr2UZgcNoqi2toYCqHNcqCaUeSfK13IsDukv8df/exec?action=schedule&path=work-orders&key={{ids_token}}'
+curl --request GET '{{baseUrl}}/api/v1/work-orders' --header 'Authorization: {{ids_token}}'
 ```
 
 ```bash
-curl -L --request GET 'https://script.google.com/macros/s/AKfycbweJLkjh789z2UXN9kI1qOlhfL1Lyr2UZgcNoqi2toYCqHNcqCaUeSfK13IsDukv8df/exec?action=schedule&path=work-orders/cid/:cid&key={{ids_token}}'
+curl --request GET '{{baseUrl}}/api/v1/work-orders/cid/:cid' --header 'Authorization: {{ids_token}}'
 ```
 
 ```bash
-curl -L --request GET 'https://script.google.com/macros/s/AKfycbweJLkjh789z2UXN9kI1qOlhfL1Lyr2UZgcNoqi2toYCqHNcqCaUeSfK13IsDukv8df/exec?action=schedule&path=work-orders/:woNumber&key={{ids_token}}'
+curl --request GET '{{baseUrl}}/api/v1/work-orders/:woNumber' --header 'Authorization: {{ids_token}}'
 ```
 
-Bedanya dengan API partner GX One hanya cara memanggil, karena API ini berjalan di Google Apps Script:
-- Token dikirim sebagai parameter `key`, bukan header `Authorization`.
-- Path (`work-orders`, `work-orders/cid/:cid`, `work-orders/:woNumber`) dikirim sebagai parameter `path`.
-- Client harus mengikuti redirect (`curl -L`).
-- HTTP status selalu 200. Status sebenarnya ada di `status.code`: 200 OK, 400 parameter salah, 401 token salah, 404 WO tidak ada di jadwal.
+- HTTP status sama dengan `status.code` di body: 200 OK, 400 parameter salah, 401 token salah atau tidak ada, 404 path atau WO tidak ditemukan, 405 selain GET, 502 proxy tidak bisa dihubungi.
+- Token di URL (`?key=` atau `?token=`) ditolak dengan 400. Proxy Apps Script juga menolak token di URL.
+- `GET /api/v1/health` (tanpa token) untuk cek gateway hidup.
 
 ### Parameter daftar
 
@@ -60,7 +68,7 @@ Bedanya dengan API partner GX One hanya cara memanggil, karena API ini berjalan 
 Contoh rute satu teknisi hari ini:
 
 ```bash
-curl -L --request GET 'https://script.google.com/macros/s/AKfycbweJLkjh789z2UXN9kI1qOlhfL1Lyr2UZgcNoqi2toYCqHNcqCaUeSfK13IsDukv8df/exec?action=schedule&path=work-orders&employeeId=GX0101&key={{ids_token}}'
+curl --request GET '{{baseUrl}}/api/v1/work-orders?employeeId=GX0101' --header 'Authorization: {{ids_token}}'
 ```
 
 Urutan hasil: per jenis, per cabang, per team, lalu nomor urut. WO H+1 di akhir.

@@ -10,7 +10,7 @@ const load = () => {
     'const Date0 = Date; Date = class extends Date0 { constructor(...a) { if (a.length) super(...a); else super(NOWMS); } static now() { return NOWMS; } };\n' +
     'function gxJson_(o) { return o; } function gxUser_(k) { return USERS[k] || null; } function gxIdsType_(t) { return t === "WCM" ? "WCM" : "WWR"; }\n' +
     'function gxIdsCanUse_(u, t) { return u.role === "admin" || (u.menus || []).indexOf(t === "WCM" ? "dispatchWcm" : "dispatch") !== -1; }\n' +
-    readFile('apps-script/schedule.gs') + '\nreturn { gxSchedPost_, gxSchedApi_, gxScheduleKey, gxScheduleTest, gxSchIndex_ };')(G.CacheService, G.PropertiesService, G.DriveApp, G.LockService, G.Utilities, G.Logger, users, NOW);
+    readFile('apps-script/schedule.gs') + '\nreturn { gxSchedPost_, gxSchedApi_, gxSchedApiPost_, gxScheduleKey, gxScheduleTest, gxSchIndex_ };')(G.CacheService, G.PropertiesService, G.DriveApp, G.LockService, G.Utilities, G.Logger, users, NOW);
   return { G, api, users };
 };
 let { G, api, users } = load();
@@ -29,12 +29,14 @@ const snap = {
   cx: [{ wo: 'WWR-9', cid: '250 130 900' }],
 };
 const post = (key, body) => api.gxSchedPost_(users[key] || null, body);
-const get = (q, path) => api.gxSchedApi_({ parameter: q, pathInfo: path || '' });
+// What the gateway posts: token from the Authorization header, path and query string of the request.
+const get = (q, path) => { const o = Object.assign({}, q), token = o.key, pp = o.path || path || 'work-orders'; delete o.key; delete o.path; return api.gxSchedApiPost_({ action: 'schedule', token, path: pp, query: o }); };
 eq('viewer cannot send', post('kv', { type: 'WWR', branch: 'GlobalXtreme Bali', date: '2026-12-02', snap }), { error: 'UNAUTHORIZED' });
 eq('bad date', post('kd', { type: 'WWR', branch: 'GlobalXtreme Bali', date: '2/12/2026', snap }), { error: 'Bad schedule snapshot' });
 eq('stored', post('kd', { type: 'WWR', branch: 'GlobalXtreme Bali', date: '2026-12-02', snap }).sched, { ok: true, changed: true, rows: 2 });
 eq('same again: no Drive write', [post('kd', { type: 'WWR', branch: 'GlobalXtreme Bali', date: '2026-12-02', snap }).sched.changed, G.writes], [false, 1]);
 eq('no key', get({}).status, { code: 401, message: 'Unauthorized' });
+eq('token in the URL (direct GET) is refused', api.gxSchedApi_({ parameter: { action: 'schedule', path: 'work-orders', key: 'anything' } }).status.code, 400);
 api.gxScheduleKey(); const K = G.props.get('GX_SCHEDULE_KEY');
 eq('key made and logged', [/^sch-[0-9a-f]{32}$/.test(K), G.log.indexOf(K) > 0], [true, true]);
 let r = get({ key: K }, 'work-orders');
@@ -74,8 +76,8 @@ post('kd', { type: 'WCM', branch: 'GlobalXtreme Malang', date: '2026-12-03', sna
 const L2 = (() => { const S = gasStub(NOW + 40 * 60000); [...G.cache].forEach(([k, v]) => S.cache.set(k, v)); [...G.props].forEach(([k, v]) => S.props.set(k, v)); [...G.files].forEach(([k, v]) => S.files.set(k, v));
   return new Function('CacheService', 'PropertiesService', 'DriveApp', 'LockService', 'Utilities', 'Logger', 'NOWMS',
     'const Date0 = Date; Date = class extends Date0 { constructor(...a) { if (a.length) super(...a); else super(NOWMS); } static now() { return NOWMS; } };\nfunction gxJson_(o) { return o; } function gxUser_() { return null; }\n' +
-    readFile('apps-script/schedule.gs') + '\nreturn { gxSchedApi_ };')(S.CacheService, S.PropertiesService, S.DriveApp, S.LockService, S.Utilities, S.Logger, NOW + 40 * 60000); })();
-eq('stale today, tomorrow fine (Malang in WIB)', [L2.gxSchedApi_({ parameter: { key: K } }).result[1].ids.fresh, L2.gxSchedApi_({ parameter: { key: K, date: '03/12/2026' } }).result.map(x => [x.number, x.ids.fresh, x.ids.eta, x.ids.etaWindow && x.ids.etaWindow.timezone])],
+    readFile('apps-script/schedule.gs') + '\nreturn { gxSchedApi_, gxSchedApiPost_ };')(S.CacheService, S.PropertiesService, S.DriveApp, S.LockService, S.Utilities, S.Logger, NOW + 40 * 60000); })();
+eq('stale today, tomorrow fine (Malang in WIB)', [L2.gxSchedApiPost_({ token: K, path: 'work-orders' }).result[1].ids.fresh, L2.gxSchedApiPost_({ token: K, path: 'work-orders', query: { date: '03/12/2026' } }).result.map(x => [x.number, x.ids.fresh, x.ids.eta, x.ids.etaWindow && x.ids.etaWindow.timezone])],
   [false, [['WCM-1', true, '03/12/2026 08:20:00', 'WIB'], ['WCM-2', true, '03/12/2026 09:31:00', 'WIB']]]);
 // Cleaning: long text is cut, odd values dropped.
 const big = post('ka', { type: 'WCM', branch: 'X', date: '2026-12-02', snap: { teams: [{ n: 1, name: 'x'.repeat(500), tx: 'nope' }], rows: [{ wo: 'W'.repeat(99), lat: 'abc', team: 0, seq: 1, fl: ['y'.repeat(999)] }], next: 'x', cx: null } });
@@ -88,6 +90,9 @@ eq('test log', [/WWR · GlobalXtreme Bali · 02\/12\/2026: 2 WO di 1 team, 1 H\+
 // roles.gs routes the path and the POST.
 const R = new Function('CacheService', 'PropertiesService', 'DriveApp', 'LockService', 'Utilities', 'Logger', 'ContentService', 'SpreadsheetApp',
   readFile('apps-script/roles.gs') + readFile('apps-script/schedule.gs') + '\ngxJson_ = o => o; gxUser_ = k => k === "kd" ? { name: "D", role: "dispatcher", menus: ["dispatch"] } : null; return { doGet, doPost };')(G.CacheService, G.PropertiesService, G.DriveApp, G.LockService, G.Utilities, G.Logger, {}, {});
-eq('roles.gs: path and action reach the API', [R.doGet({ parameter: { key: K }, pathInfo: 'work-orders' }).status.code, R.doGet({ parameter: { key: 'x' }, pathInfo: 'work-orders/cid/1' }).status.code, R.doGet({ parameter: { key: K, action: 'schedule' } }).status.code], [200, 401, 200]);
+eq('roles.gs: GET with the token in the URL is refused', [R.doGet({ parameter: { key: K }, pathInfo: 'work-orders' }).status.code, R.doGet({ parameter: { key: K, action: 'schedule' } }).status.code], [400, 400]);
+const gw = body => R.doPost({ postData: { contents: JSON.stringify(body) } });
+eq('roles.gs: POST from the gateway reaches the API', [gw({ action: 'schedule', token: K, path: 'work-orders', query: {} }).pagination.total, gw({ action: 'schedule', token: 'x', path: 'work-orders' }).status.code,
+  gw({ action: 'schedule', token: K, path: 'work-orders/WWR-2', query: {} }).result.number, gw({ action: 'schedule', token: K, path: 'work-orders', query: { key: 'kd', typeCodes: 'WCM' } }).pagination.total], [get({ key: K }).pagination.total, 401, 'WWR-2', get({ key: K, typeCodes: 'WCM' }).pagination.total]);
 eq('roles.gs: POST sched', R.doPost({ postData: { contents: JSON.stringify({ action: 'sched', key: 'kd', src: 'live', type: 'WWR', branch: 'B', date: '2026-12-02', snap }) } }).sched.ok, true);
 print((n - bad) + ' of ' + n + ' checks passed');

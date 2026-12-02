@@ -1,4 +1,4 @@
-/* VERSI: LIVE25 (2026-12-02) */
+/* VERSI: LIVE26 (2026-12-02) */
 /* CX Intelligence — users and roles for the Apps Script proxy.
  *
  * Add this file to the proxy project (Apps Script editor → + → Script, name it "roles").
@@ -95,7 +95,8 @@ function gxDataKey_() { return gxProps_().getProperty(GX_PROP_DATA_KEY) || ''; }
 function doGet(e) {
   const p = (e && e.parameter) || {};
   if (p.action === 'eta') return gxEtaApi_(p);
-  // Schedule API for GX One (schedule.gs): ?action=schedule&path=work-orders...
+  // Schedule API for GX One (schedule.gs). It is read through the IDS API gateway (Authorization header, POST below);
+  // a token in the URL is refused.
   if (p.action === 'schedule' || /^\/?work-orders(\/|$)/.test(String((e && e.pathInfo) || ''))) return typeof gxSchedApi_ === 'function' ? gxSchedApi_(e) : gxJson_({ status: { code: 503, message: 'schedule.gs is not in the proxy project yet' }, result: null });
   const user = gxUser_(p.key);
   if (p.action === 'whoami') {
@@ -128,6 +129,8 @@ function doPost(e) {
   if (req.action === 'users') return gxUsersApi_(req);
   // Surveys: respondents have no key, so survey.gs checks the key itself where needed.
   if (req.action === 'survey') return typeof gxSurveyApi_ === 'function' ? gxSurveyApi_(req) : gxJson_({ ok: false, error: 'survey.gs is not in the proxy project yet. See SURVEY_SETUP.md.' });
+  // Schedule API for GX One, sent by the IDS API gateway (gateway/ids-api-worker.js). schedule.gs checks the token.
+  if (req.action === 'schedule') return typeof gxSchedApiPost_ === 'function' ? gxSchedApiPost_(req) : gxJson_({ status: { code: 503, message: 'schedule.gs is not in the proxy project yet' }, result: null });
   const user = gxUser_(req.key);
   if (!user) return gxJson_({ error: 'UNAUTHORIZED' });
   // Viewers read the IDS board and tracking; they change nothing.
