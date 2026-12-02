@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-02 d (API jadwal: dokumentasi untuk tim IT GX One)
+
+### Changed
+
+- API jadwal dipanggil langsung ke Apps Script: `?action=schedule&path=work-orders` (juga `work-orders/cid/:cid` dan `work-orders/:woNumber`) dengan token di parameter `key`. Path setelah `/exec` tidak dipakai, karena Google lalu meminta login. Tidak perlu gateway di server dashboard.
+- Token boleh berawalan `Bearer `.
+
+## 2026-12-02 c (API jadwal IDS untuk GX One dan GX Technician)
+
+### Added
+
+- **API jadwal IDS** (`apps-script/schedule.gs`, panduan di `SCHEDULE_API.md`): urutan kunjungan WWR dan WCM per team, ETA, jendela 2 jam, perkiraan selesai, waktu tempuh dan jarak dari stop sebelumnya, hub, jam shift, check-in/out, konfirmasi pelanggan, catatan dispatcher, dan peringatan. Bentuk jawaban mengikuti API Work Order GX One (`status`, `result`, `pagination`); data IDS ada di blok `ids`.
+- Endpoint `/work-orders`, `/work-orders/cid/{cid}`, `/work-orders/{woNumber}`, dengan filter tanggal, jenis, cabang, employee ID teknisi, team, dan status.
+- Layar IDS mengirim jadwal hari ini (saat berubah dan tiap 5 menit) dan jadwal besok (saat tampilan Besok dibuka).
+- Kunci khusus GX One: jalankan `gxScheduleKey` di Apps Script.
+
 ## 2026-12-02 b (CSO workload November)
 
 ### Fixed

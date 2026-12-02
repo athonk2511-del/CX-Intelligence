@@ -1,4 +1,4 @@
-/* VERSI: LIVE13 (2026-12-01) */
+/* VERSI: LIVE25 (2026-12-02) */
 /* CX Intelligence — users and roles for the Apps Script proxy.
  *
  * Add this file to the proxy project (Apps Script editor → + → Script, name it "roles").
@@ -11,6 +11,7 @@
  *   GX_IDS_*     The shared IDS plan (WWR and WCM), written by the dashboard. Do not edit by hand.
  *   GX_ETA_*     ETA snapshot of today's IDS plan, sent by every open IDS screen. Do not edit by hand.
  *   GX_DOTAI_KEY Secret key DotAI uses to read the ETA API (GET ?action=eta&key=...&cid=...). Set it by hand.
+ *   GX_SCHEDULE_KEY / GX_SCHEDULE_FILE  Schedule API for GX One (schedule.gs).
  *   GX_SURVEY_SHEET  Id of the Survey DB spreadsheet, created by gxSurveySetup() in survey.gs.
  *   GX_DATA_KEY  One of your existing (owner) access keys. After the role check, requests made with a
  *                user's key are passed to doGetData_ / doPostData_ with this key, so your original key
@@ -94,6 +95,8 @@ function gxDataKey_() { return gxProps_().getProperty(GX_PROP_DATA_KEY) || ''; }
 function doGet(e) {
   const p = (e && e.parameter) || {};
   if (p.action === 'eta') return gxEtaApi_(p);
+  // Schedule API for GX One (schedule.gs): ?action=schedule&path=work-orders...
+  if (p.action === 'schedule' || /^\/?work-orders(\/|$)/.test(String((e && e.pathInfo) || ''))) return typeof gxSchedApi_ === 'function' ? gxSchedApi_(e) : gxJson_({ status: { code: 503, message: 'schedule.gs is not in the proxy project yet' }, result: null });
   const user = gxUser_(p.key);
   if (p.action === 'whoami') {
     if (!user) return gxJson_({ error: 'UNAUTHORIZED' });
@@ -128,14 +131,15 @@ function doPost(e) {
   const user = gxUser_(req.key);
   if (!user) return gxJson_({ error: 'UNAUTHORIZED' });
   // Viewers read the IDS board and tracking; they change nothing.
-  if (user.role === 'viewer' && (req.action === 'ids' || req.action === 'idshist' || req.action === 'track' || req.action === 'ai')) return gxJson_({ error: 'View only: this account cannot change the plan.' });
+  if (user.role === 'viewer' && (req.action === 'ids' || req.action === 'idshist' || req.action === 'track' || req.action === 'ai' || req.action === 'sched')) return gxJson_({ error: 'View only: this account cannot change the plan.' });
   // Live work orders: a screen that still plans from the CSV files (an old version, not reloaded) may not change the shared
   // plan or the ETA answers.
-  if ((req.action === 'ids' || req.action === 'eta' || req.action === 'idshist') && typeof gxWoMode_ === 'function' && gxWoMode_() === 'live' && req.src !== 'live')
+  if ((req.action === 'ids' || req.action === 'eta' || req.action === 'idshist' || req.action === 'sched') && typeof gxWoMode_ === 'function' && gxWoMode_() === 'live' && req.src !== 'live')
     return gxJson_({ error: 'IDS sekarang memakai data live GX One. Muat ulang (reload) halaman ini.' });
   if (req.action === 'ids') return gxIdsPost_(user, req);
   if (req.action === 'idshist') return typeof gxHistPost_ === 'function' ? gxHistPost_(user, req) : gxJson_({ hist: { off: true } });
   if (req.action === 'eta') return gxEtaPost_(user, req);
+  if (req.action === 'sched') return typeof gxSchedPost_ === 'function' ? gxSchedPost_(user, req) : gxJson_({ sched: { off: true } });
   if (req.action === 'track') return gxTrackPost_(user, req);
   if (req.action === 'ai' && user.role !== 'admin') return gxJson_({ error: 'AI notes are available to admins only.' });
   if (typeof doPostData_ !== 'function') return gxJson_({ error: 'Unknown action' });

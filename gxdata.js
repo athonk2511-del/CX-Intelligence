@@ -1,4 +1,4 @@
-// VERSI: LIVE22 (2026-12-02)
+// VERSI: LIVE23 (2026-12-02)
 // GlobalXtreme BI — Google Sheets data layer.
 // Pushes aggregation into Google's Visualization Query API so the dashboard
 // stays fast as the source sheet grows to a full year of rows.
@@ -2017,6 +2017,14 @@ export async function etaPost(body) {
   const res = await fetch(PROXY_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'eta', key: k, src: woL.mode || 'off', ...body }) });
   let out = null; try { out = JSON.parse(await res.text()); } catch (e) { out = null; }
   if (!out || out.error) throw new Error((out && out.error) || 'The proxy did not answer the ETA snapshot.');
+  return out;
+}
+// Schedule snapshot for the technician app (apps-script/schedule.gs).
+export async function schedPost(body) {
+  const k = readKey(); if (!k || !useProxy()) return null;
+  const res = await fetch(PROXY_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'sched', key: k, src: woL.mode || 'off', ...body }) });
+  let out = null; try { out = JSON.parse(await res.text()); } catch (e) { out = null; }
+  if (!out || out.error) throw new Error((out && out.error) || 'The proxy did not answer the schedule snapshot.');
   return out;
 }
 

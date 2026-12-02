@@ -1,4 +1,4 @@
-// VERSI: LIVE18 (2026-12-01)
+// VERSI: LIVE23 (2026-12-02)
 // GlobalXtreme BI — IDS (Intelligence Dispatch System). One instance per work-order type: WWR and WCM run as separate pages.
 // Grid first: open jobs (latest WO per CID, still open) are grouped into fixed grid cells. A busy cell (more than gridMin WO)
 // gets its own anchor team, busy cells ranked by their total job score, then as many teams as it needs. A share of the teams
@@ -3242,6 +3242,7 @@ class Dispatch {
     if (this.active) { this.autoGx(P); this.autoGxIn(P); this.autoLink(P, J); this.autoTech(P); this.autoTag(P); this.autoMass(P); this.autoCheckout(P); this.autoCheckin(P); this.idleCheck(P); }
     let T = this.calc(P, B);
     this.etaPublish(P, T);
+    this.schedPublish(P, T, J);
     this.histPublish(P, T);
     const NX = this.nextPlan(P, J, B); if (NX && this.active) this.autoLink(NX.P, NX.J);
     const kind = this.dayKind(), Pt = P;
@@ -3249,6 +3250,7 @@ class Dispatch {
     if (kind === 'next' && NX) {   // tomorrow's plan on the board and on the map
       P = this._ctx.P = NX.P; J = this._J = NX.J; this._ctx.pkey = NX.key;
       T = this.calc(P, B);
+      this.schedPublish(P, T, J);
     }
     this.ensureRoutes(P, B);
     const G = this._cells = this.cellStats(P, B);
@@ -3777,6 +3779,54 @@ class Dispatch {
     E[k] = { sig, at: Date.now(), busy: true };
     this.api.eta({ type: this.type, branch, date: P.date, rows })
       .catch(() => { E[k].at = 0; })
+      .finally(() => { E[k].busy = false; });
+  }
+
+  /* ---------- schedule snapshot for the technician app (Apps Script schedule.gs, 2026-12-02) ----------
+     The route of every team as this screen computes it: order, ETA, finish, drive time and distance from the previous
+     stop, check-in and check-out, customer confirmation, dispatcher note and warnings. GX One reads it through the
+     schedule API and passes it on to the GX Technician app. Today's plan is sent when it changes and every 5 minutes;
+     tomorrow's plan when a dispatcher has it on screen. */
+  schedCode(P, j, r, T) {
+    if (this.future(P)) return 'scheduled';
+    const mt = this.st.meta[j.key] || {}, st = this.woState(P, j, r, T);
+    let code = st.rank === 3 ? 'done' : st.label === 'On site' ? 'onsite' : st.label === 'On the way' ? 'onway'
+      : st.label === 'Waiting · mass outage' ? 'mass' : st.label === 'Waiting · team break' ? 'break' : st.label === 'Scheduled · late' ? 'late' : 'scheduled';
+    if (mt.conf === 'resched' && (code === 'scheduled' || code === 'late')) code = 'resched';
+    return code;
+  }
+  schedSnap(P, T, J) {
+    const m = this._ctx.m, [y, mo, d] = String(P.date).split('-').map(Number), d0 = new Date(y, mo - 1, d).getTime();
+    const ms = v => v == null || !isFinite(v) ? null : Math.round(d0 + v * 60000), r1 = v => v == null || !isFinite(v) ? null : Math.round(v * 10) / 10;
+    const today = P.date === this.today(), at = v => v == null ? null : ms(v);
+    const acct = ['Active', 'Blocked', 'Termination'], extra = j => j.i >= 0 && m ? { prod: ((m.products || [])[m.product ? m.product[j.i] : -1] || {}).key || '', vari: m.variant ? m.variant[j.i] || '' : '', acct: acct[m.status ? m.status[j.i] : -1] || '' } : {};
+    const job = (j, mt) => ({ wo: j.wo, cid: j.cid, uid: j.uid || '', nm: j.name || '', area: j.area || '', lat: isFinite(j.lat) ? j.lat : null, lng: isFinite(j.lng) ? j.lng : null,
+      cat: j.cat || '', prob: j.prob || '', prio: j.prio || j.tier || '', tier: j.tier || '', dow: j.dow || '', t: j.t || null, gs: j.raw || '', rep: ((this.gxRep(j) || {}).rep) || '',
+      tech: j.tech || '', tid: j.techId || '', mates: j.mates && j.mates !== '-' ? j.mates : '', conf: mt.conf || 'none', note: mt.note || '', nb: mt.noteBy || '', na: mt.noteAt || null, ...extra(j) });
+    const teams = P.teams.map((ids, i) => {
+      const h = this.tbase(P, i) || {}, L = this.lunchE(i)[0];
+      return { n: i + 1, name: this.tn(i), tx: this.techNames(i).map(x => { const p = String(x).split('|'); return [p[0].trim(), (p[1] || '').trim()]; }), hub: { name: h.name || '', lat: isFinite(h.lat) ? h.lat : null, lng: isFinite(h.lng) ? h.lng : null },
+        s: ms(this.tstart(i)), e: ms(this.tend(i)), lunch: L ? [ms(L.at), ms(L.end)] : null, area: (this.workArea(P, i) || {}).name || '' };
+    });
+    const rows = [];
+    T.forEach((t, i) => t.rows.forEach((r, n) => {
+      const j = r.j, mt = this.st.meta[j.key] || {}, code = this.schedCode(P, j, r, T), prev = n ? t.rows[n - 1].j : null;
+      rows.push({ ...job(j, mt), team: i, seq: n + 1, of: t.rows.length, code, eta: ms(r.arr), end: ms(r.end), dur: Math.round(this.dur(j)), hop: Math.round(r.hop || 0), km: r1(r.d), road: !!r.road,
+        prev: prev ? prev.wo : null, next: n + 1 < t.rows.length ? t.rows[n + 1].j.wo : null, ahead: t.rows.slice(0, n).filter(o => this.coOf(o.j) == null).length,
+        ci: today ? at(this.ciOf(j)) : null, co: today ? at(this.coOf(j)) : null, nw: !!this.isNew(P, j), fl: (r.f || []).slice(0, 8).map(x => String(x[1]).slice(0, 160)) });
+    }));
+    const next = P.next.map(k => { const j = J.by.get(k); return j ? { ...job(j, this.st.meta[k] || {}), code: 'next', why: P.why[k] || '' } : null; }).filter(Boolean);
+    const cx = (J.cx || []).map(j => ({ wo: j.wo, cid: j.cid, uid: j.uid || '', code: 'cancel' }));
+    return { v: 1, teams, rows, next, cx };
+  }
+  schedPublish(P, T, J) {
+    if (!this.api || !this.api.sched || !this.sh || !this.sh.on || !P || !this._ctx || P.date < this.today() || this.readOnly) return;
+    let snap; try { snap = this.schedSnap(P, T, J || this._J); } catch (e) { return; }
+    const branch = this._ctx.name, sig = JSON.stringify(snap), k = this.type + '|' + branch + '|' + P.date, E = this._sch || (this._sch = {}), last = E[k];
+    if (last && (last.busy || (last.sig === sig && (P.date !== this.today() || Date.now() - last.at < 5 * 60000)))) return;
+    E[k] = { sig, at: Date.now(), busy: true };
+    this.api.sched({ type: this.type, branch, date: P.date, snap })
+      .catch(() => { E[k].at = 0; E[k].sig = ''; })
       .finally(() => { E[k].busy = false; });
   }
 

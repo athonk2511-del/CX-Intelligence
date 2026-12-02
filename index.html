@@ -287,7 +287,7 @@ class Component extends DCLogic {
     window.addEventListener('keydown', this.onUndoKey);
     document.addEventListener('fullscreenchange', this.onFsChange);
     try {
-      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-02b'), import('./gxcharts-v2.js?v=2026-12-01n')]);
+      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-02c'), import('./gxcharts-v2.js?v=2026-12-01n')]);
       this.D = D; this.charts = C.makeCharts(React); this.PAL = C.PALETTE;
       D.setSheetUrl(this.props.sheetUrl);
       if (D.onCsvProgress) this.offCsv = D.onCsvProgress(ev => this.onCsvBatch(ev));
@@ -1590,7 +1590,7 @@ class Component extends DCLogic {
   ensureDispatch() {
     if (this.DSPS || this.dspLoading) return;
     this.dspLoading = true;
-    Promise.all([import('./gxdispatch.js?v=2026-12-01m'), import('./gxmap.js?v=2026-12-01l')]).then(([X, M]) => {
+    Promise.all([import('./gxdispatch.js?v=2026-12-02c'), import('./gxmap.js?v=2026-12-01l')]).then(([X, M]) => {
       this.GM = this.GM || M;
       const mk = type => {
         const d = X.createDispatch({ React, map: M, type, palette: Component.TEAM_PAL, onChange: () => this.setState(s => ({ dspTick: s.dspTick + 1 })) });
@@ -1600,7 +1600,7 @@ class Component extends DCLogic {
         d.onLocate = i => { if (this.mapApi) this.mapApi.focus(i); if (this.mapFrameEl) this.mapFrameEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
         d.onPan = (lat, lng) => { if (this.mapApi && this.mapApi.panTo) this.mapApi.panTo(lat, lng, 16); if (this.mapFrameEl) this.mapFrameEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
         // One shared plan for everyone, kept by the Apps Script proxy.
-        if (this.D && this.D.idsGet) d.api = { get: (t, since) => this.D.idsGet(t, since), post: b => this.D.idsPost(b), eta: b => this.D.etaPost ? this.D.etaPost(b) : Promise.resolve(null), hist: (t, b, q) => this.D.idsHistGet(t, b, q), histPost: b => this.D.idsHistPost(b) };
+        if (this.D && this.D.idsGet) d.api = { get: (t, since) => this.D.idsGet(t, since), post: b => this.D.idsPost(b), eta: b => this.D.etaPost ? this.D.etaPost(b) : Promise.resolve(null), sched: b => this.D.schedPost ? this.D.schedPost(b) : Promise.resolve(null), hist: (t, b, q) => this.D.idsHistGet(t, b, q), histPost: b => this.D.idsHistPost(b) };
         d.user = (this.state.me && this.state.me.name) || '';
         return d;
       };
