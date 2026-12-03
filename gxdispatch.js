@@ -1,4 +1,4 @@
-// VERSI: LIVE27 (2026-12-03)
+// VERSI: LIVE28 (2026-12-03)
 // GlobalXtreme BI — IDS (Intelligence Dispatch System). One instance per work-order type: WWR and WCM run as separate pages.
 // Grid first: open jobs (latest WO per CID, still open) are grouped into fixed grid cells. A busy cell (more than gridMin WO)
 // gets its own anchor team, busy cells ranked by their total job score, then as many teams as it needs. A share of the teams
@@ -232,7 +232,14 @@ class Dispatch {
   // FO Maintenance (role team, 2026-12-03): a view-only screen that may change the names and GX One technicians of the teams
   // of today's or a later plan. Each change goes to the proxy alone (action idsteam), never the rest of the plan.
   canTeam() { const P = this.own(); return !!(this.readOnly && this.teamEdit && P && this.api && this.api.team && P.date >= this.today() && this.planKey(P)); }
-  planKey(P) { return Object.keys(this.st.plans).find(k => this.st.plans[k] === P) || null; }
+  // The shared plan P belongs to. A view-only screen shows a copy (jobs it has no data for are left out), so match the
+  // branch's plan of the same date when it is not the stored object itself.
+  planKey(P) {
+    if (!P) return null;
+    const hit = Object.keys(this.st.plans).find(k => this.st.plans[k] === P); if (hit) return hit;
+    const x = this._ctx || {}, name = x.name; if (!P.date) return null;
+    return [x.pkey, name, name + '@' + P.date].find(k => { const Q = this.st.plans[k]; return Q && Q.date === P.date && Array.isArray(Q.tx); }) || null;
+  }
   teamSend(n, msg) {
     const P = this.own(), key = P && this.planKey(P), sh = this.sh; if (!key) return;
     this._teamBusy = (this._teamBusy || 0) + 1; this.onChange();

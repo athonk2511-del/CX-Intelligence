@@ -12,6 +12,10 @@
 - gxdata.js LIVE28, import `gxdata.js?v=2026-12-03b`.
 - Tes: `tests/login.test.mjs`.
 
+### Fixed
+
+- FO Maintenance tidak bisa mengubah nama team di **plan besok** (dan di plan yang ditampilkan sebagai salinan). Layar view-only menampilkan salinan plan, dan salinan itu tidak dikenali sebagai plan bersama. Sekarang plan dicari per cabang dan tanggal. gxdispatch.js LIVE28, import `gxdispatch.js?v=2026-12-03b`. Tes: `tests/team_key.test.mjs`.
+
 ## 2026-12-03 (Role baru: FO Maintenance)
 
 ### Added
