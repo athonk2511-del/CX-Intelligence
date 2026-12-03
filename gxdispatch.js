@@ -1,4 +1,4 @@
-// VERSI: LIVE23 (2026-12-02)
+// VERSI: LIVE27 (2026-12-03)
 // GlobalXtreme BI — IDS (Intelligence Dispatch System). One instance per work-order type: WWR and WCM run as separate pages.
 // Grid first: open jobs (latest WO per CID, still open) are grouped into fixed grid cells. A busy cell (more than gridMin WO)
 // gets its own anchor team, busy cells ranked by their total job score, then as many teams as it needs. A share of the teams
@@ -229,6 +229,18 @@ class Dispatch {
   // Names and technicians belong to the plan of a day (2026-12-01): P.nm / P.tx. The settings keep hubs, shifts and
   // trackers only. Plans from before (or in CSV mode) still use the settings.
   own() { const x = this._ctx, P = x && x.P; return P && Array.isArray(P.tx) ? P : null; }
+  // FO Maintenance (role team, 2026-12-03): a view-only screen that may change the names and GX One technicians of the teams
+  // of today's or a later plan. Each change goes to the proxy alone (action idsteam), never the rest of the plan.
+  canTeam() { const P = this.own(); return !!(this.readOnly && this.teamEdit && P && this.api && this.api.team && P.date >= this.today() && this.planKey(P)); }
+  planKey(P) { return Object.keys(this.st.plans).find(k => this.st.plans[k] === P) || null; }
+  teamSend(n, msg) {
+    const P = this.own(), key = P && this.planKey(P), sh = this.sh; if (!key) return;
+    this._teamBusy = (this._teamBusy || 0) + 1; this.onChange();
+    this.api.team({ type: this.type, plan: key, date: P.date, n, name: String((P.nm || [])[n] == null ? '' : P.nm[n]), tx: (P.tx || [])[n] || {}, msg })
+      .then(out => { if (out && out.ids) this.shApply(out.ids); sh.msg = { at: Date.now(), text: 'Tersimpan: ' + msg } })
+      .catch(err => { sh.msg = { at: Date.now(), text: 'Belum tersimpan: ' + ((err && err.message) || err) }; if (err && err.ids) this.shApply(err.ids); else this.shPoll(true); })
+      .finally(() => { this._teamBusy = Math.max(0, (this._teamBusy || 0) - 1); this.onChange(); });
+  }
   planNames() { const P = this.own(); return P ? P.nm || [] : this.st.cfg.names || []; }
   crewAll() { const P = this.own(), c = this.st.cfg.crew || []; return P ? Array.from({ length: Math.max(c.length, P.tx.length) }, (_, i) => this.crew(i)) : c; }
   putTx(P, i, patch) { const a = P.tx.slice(); while (a.length <= i) a.push(null); a[i] = { ...(a[i] || {}), ...patch }; P.tx = a; P.touched = true; if (P.day) this._npEdit = Date.now(); }
@@ -1039,7 +1051,7 @@ class Dispatch {
     if (!sh.on) return sh.err ? ['bad', 'Shared plan not reachable: ' + sh.err + '. Changes stay on this screen until it is back.'] : ['muted', 'Connecting to the shared plan…'];
     const t = sh.at ? new Date(sh.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
     if (sh.err) return ['bad', 'Shared plan offline (' + sh.err + '). Your changes are kept and will be sent when it is back.'];
-    if (this.readOnly) return ['good', 'View only · shared plan · last change ' + (t || '—') + (sh.by ? ' by ' + sh.by : '') + ' · updates every 10 s'];
+    if (this.readOnly) return ['good', (this.teamEdit ? 'View only, nama & teknisi team bisa diubah' + (this._teamBusy ? ' · menyimpan…' : '') : 'View only') + ' · shared plan · last change ' + (t || '—') + (sh.by ? ' by ' + sh.by : '') + ' · updates every 10 s'];
     if (sh.busy || this.hasUnsent()) return ['muted', 'Shared plan · saving…'];
     return ['good', 'Shared plan · everyone sees the same board · last change ' + (t || '—') + (sh.by ? ' by ' + sh.by : '')];
   }
@@ -1332,7 +1344,7 @@ class Dispatch {
     this.ver++; this.save();
   }
   // Back to GX One after a choice by hand.
-  linkAuto(n) { const O = this.own(); if (!O || this.readOnly) return; const t = O.tx[n] || {}, keep = String((O.nm || [])[n] || '').trim(); if (!keep || keep === t.gxn || techKey(keep) === techKey(String(t.gx || '').split(',').map(x => this.shortName(linkOf(x).name)).join(' & '))) this.putNm(O, n, ''); this.putTx(O, n, { gx: '', gxn: '', auto: 0, off: 0 }); this.changed(this.tn(n) + ': teknisi mengikuti GX One lagi.'); }
+  linkAuto(n) { const O = this.own(); if (!O || (this.readOnly && !this.canTeam())) return; const t = O.tx[n] || {}, keep = String((O.nm || [])[n] || '').trim(); if (!keep || keep === t.gxn || techKey(keep) === techKey(String(t.gx || '').split(',').map(x => this.shortName(linkOf(x).name)).join(' & '))) this.putNm(O, n, ''); this.putTx(O, n, { gx: '', gxn: '', auto: 0, off: 0 }); const msg = this.tn(n) + ': teknisi mengikuti GX One lagi.'; this.changed(msg); if (this.readOnly) this.teamSend(n, msg); }
   autoTech(P) {
     if (this.readOnly || !P || !this.isLive() || P.date < this.today()) return;
     const J = this._J, map = this.techMap(P.teams.length), G = P.gxT || (P.gxT = {}), L = P.gxL || {}, mv = [];
@@ -1368,7 +1380,7 @@ class Dispatch {
   }
   // The full technician list, once per screen, when Teams & crew is open.
   loadTech() {
-    if (this._techAll || this._techBusy || !this.techSrc || this.readOnly || !(this.isLive() || this.gxTracker())) return;
+    if (this._techAll || this._techBusy || !this.techSrc || (this.readOnly && !this.teamEdit) || !(this.isLive() || this.gxTracker())) return;
     this._techBusy = true;
     this.techSrc().then(l => { this._techAll = l; this._techErr = ''; }).catch(e => { this._techErr = (e && e.message) || 'failed'; this._techTry = (this._techTry || 0) + 1; })
       .finally(() => { this._techBusy = (this._techTry || 0) >= 2 && !this._techAll; this.onChange(); });
@@ -1422,12 +1434,13 @@ class Dispatch {
     const links = this.techNames(n).concat([v]); this.putLinks(n, links.join(', '));
     const short = links.map(x => linkOf(x).name.split(/\s+/).slice(0, 2).join(' ')).join(' & ').slice(0, 40), was = String(this.planNames()[n] || '').trim();
     if (!was || was === this.crew(n).gxn) { const O = this.own(); if (O) this.putTx(O, n, { gxn: short }); else { const c = this.st.cfg.crew.slice(); c[n] = { ...c[n], gxn: short }; this.st.cfg.crew = c; } this.rename(n, short); }
-    this.changed(this.tn(n) + ': teknisi GX One ' + linkOf(v).name + ' dipasang.');
+    const msg = this.tn(n) + ': teknisi GX One ' + linkOf(v).name + ' dipasang.';
+    this.changed(msg); if (this.readOnly) this.teamSend(n, msg);
   }
-  techDrop(n, k) { const l = this.techNames(n), x = l[k]; this.putLinks(n, l.filter((y, i) => i !== k).join(', ')); this.changed(this.tn(n) + ': teknisi GX One ' + linkOf(x).name + ' dilepas.'); }
+  techDrop(n, k) { const l = this.techNames(n), x = l[k]; this.putLinks(n, l.filter((y, i) => i !== k).join(', ')); const msg = this.tn(n) + ': teknisi GX One ' + linkOf(x).name + ' dilepas.'; this.changed(msg); if (this.readOnly) this.teamSend(n, msg); }
   techHead(e, P, n) {
     if (!this.isLive() && !this.gxTracker()) return null;
-    const mine = this.techNames(n), ro = this.readOnly, dv = this.gxTracker() ? this.devs() : null;
+    const mine = this.techNames(n), ro = this.readOnly && !this.canTeam(), dv = this.gxTracker() ? this.devs() : null;
     if (ro && !mine.length) return null;
     const other = this.otherLinks(this.crewAll(), n), opts = ro ? [] : this.techList().filter(t => !mine.some(x => sameTech(linkOf(x), t.name, t.id)) && !other.some(o => sameTech(o, t.name, t.id)));
     const br = String((this._ctx && this._ctx.name) || '').toLowerCase(), here = opts.filter(t => !t.office || !br || t.office.toLowerCase().includes(br)).sort((a, b) => a.name.localeCompare(b.name));
@@ -3302,7 +3315,7 @@ class Dispatch {
         e('span', { key: 'pd', style: { font: MONO, color: C.ink } }, this.fmtDay(P.date)),
         this.future(P) ? pill(P.day ? 'Plan besok · otomatis per area' : 'Prepared ahead · kept as it is until Re-plan', 'acc', 'pf') : null,
         e('span', { key: 'pb', style: { font: SANS, color: C.muted } }, BS.length > 1 ? 'from ' + BS.length + ' bases' : 'from ' + B.name + (B.guess ? ' (approx.)' : '')),
-        this.readOnly ? e('span', { key: 'ro', style: { padding: '2px 8px', borderRadius: 3, background: C.soft, color: C.ink, font: "600 11px 'Inter',system-ui,sans-serif" } }, 'View only') : null,
+        this.readOnly ? e('span', { key: 'ro', style: { padding: '2px 8px', borderRadius: 3, background: C.soft, color: C.ink, font: "600 11px 'Inter',system-ui,sans-serif" } }, this.teamEdit ? 'View only · team names' : 'View only') : null,
         this.readOnly || (kind !== 'today' && kind !== 'next') ? null : btn('rp', armed ? 'Click again: rebuild the whole schedule (teams and order change)' : 'Re-plan (rebuild schedule)', () => this.replan(), true, armed ? { background: C.bad, borderColor: C.bad } : null),
         !this.isLive() && !this.readOnly && P.date === this.today() && this.nowMin() >= Math.max(...P.teams.map((t, i) => this.tend(i)), cfg.end) - 30
           ? e('span', { key: 'eve', style: { padding: '2px 8px', border: '1px solid ' + C.warnLine, borderRadius: 3, background: C.warnBg, color: C.warn, font: SANS } }, 'Planning tomorrow? Press Prepare plan first: this board is today\u2019s plan.') : null,
@@ -4195,9 +4208,9 @@ class Dispatch {
       err ? e('span', { style: { font: "500 10.5px 'Inter',system-ui,sans-serif", color: C.bad } }, err) : null);
   }
   nameInput(e, n) {
-    if (this.readOnly) return e('span', { key: 'nm' + n, style: { font: "600 12px 'Inter',system-ui,sans-serif", color: C.ink } }, this.tn(n));
+    if (this.readOnly && !this.canTeam()) return e('span', { key: 'nm' + n, style: { font: "600 12px 'Inter',system-ui,sans-serif", color: C.ink } }, this.tn(n));
     return e('input', { key: 'nm' + n + '|' + this.tn(n), type: 'text', defaultValue: this.tn(n), placeholder: 'Team ' + (n + 1), title: 'Team name: click to edit',
-      onBlur: ev => { const v = ev.target.value.trim(); if (v !== this.tn(n)) { const old = this.tn(n); this.setName(n, v === 'Team ' + (n + 1) ? '' : v); this.note(old + ' renamed to ' + this.tn(n) + '.'); this.save(); } },
+      onBlur: ev => { const v = ev.target.value.trim(); if (v !== this.tn(n)) { const old = this.tn(n); this.setName(n, v === 'Team ' + (n + 1) ? '' : v); const msg = old + ' renamed to ' + this.tn(n) + '.'; this.note(msg); this.save(); if (this.readOnly) { this.teamSend(n, msg); this.onChange(); } } },
       onKeyDown: ev => { if (ev.key === 'Enter') ev.target.blur(); if (ev.key === 'Escape') { ev.target.value = this.tn(n); ev.target.blur(); } },
       style: { width: 150, minWidth: 0, padding: '2px 5px', border: '1px solid transparent', borderBottom: '1px dashed #B8B8B3', borderRadius: 2, background: 'transparent', color: C.ink, font: "600 12px 'Inter',system-ui,sans-serif", outline: 'none' } });
   }

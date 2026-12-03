@@ -287,7 +287,7 @@ class Component extends DCLogic {
     window.addEventListener('keydown', this.onUndoKey);
     document.addEventListener('fullscreenchange', this.onFsChange);
     try {
-      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-02c'), import('./gxcharts-v2.js?v=2026-12-01n')]);
+      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-03a'), import('./gxcharts-v2.js?v=2026-12-01n')]);
       this.D = D; this.charts = C.makeCharts(React); this.PAL = C.PALETTE;
       D.setSheetUrl(this.props.sheetUrl);
       if (D.onCsvProgress) this.offCsv = D.onCsvProgress(ev => this.onCsvBatch(ev));
@@ -1522,6 +1522,7 @@ class Component extends DCLogic {
       { label: 'Users', value: String(users.length), sub: 'role-managed keys' },
       { label: 'Dispatchers', value: String(users.filter(u => u.role === 'dispatcher').length), sub: users.filter(u => u.role === 'dispatcher' && u.disabled).length + ' disabled' },
       { label: 'Viewers', value: String(users.filter(u => u.role === 'viewer').length), sub: users.filter(u => u.role === 'viewer' && u.disabled).length + ' disabled · read only' },
+      { label: 'FO Maintenance', value: String(users.filter(u => u.role === 'team').length), sub: users.filter(u => u.role === 'team' && u.disabled).length + ' disabled · view + team names' },
       { label: 'Admins', value: String(users.filter(u => u.role === 'admin').length), sub: 'plus the owner key(s)' },
     ];
     const cards = [];
@@ -1540,7 +1541,7 @@ class Component extends DCLogic {
       const arm = S.rolesArm === u.id;
       return [
         h('div', { display: 'flex', flexDirection: 'column', gap: 2 }, h('span', { font: "600 13px 'Inter',system-ui,sans-serif" }, u.name), h('span', { font: "400 11px 'JetBrains Mono',ui-monospace,monospace", color: 'var(--gx-mut)' }, 'key ' + u.keyHint)),
-        u.role === 'admin' ? badge('Admin', 'var(--gx-acct)', 'var(--gx-acc-bg)') : u.role === 'viewer' ? badge('Viewer', 'var(--gx-text)', 'var(--gx-sf2)') : badge('Dispatcher', '#3B82D6', 'var(--gx-info-bg)'),
+        u.role === 'admin' ? badge('Admin', 'var(--gx-acct)', 'var(--gx-acc-bg)') : u.role === 'viewer' ? badge('Viewer', 'var(--gx-text)', 'var(--gx-sf2)') : u.role === 'team' ? badge('FO Maintenance', '#7A5AF8', 'var(--gx-sf2)') : badge('Dispatcher', '#3B82D6', 'var(--gx-info-bg)'),
         u.role === 'admin' ? h('span', { color: 'var(--gx-mut)' }, 'All menus + Role management') : (u.menus && u.menus.length ? u.menus.map(label).join(', ') : h('span', { color: 'var(--gx-bad)' }, 'None')),
         u.disabled ? badge('Disabled', '#D9483B', 'var(--gx-bad-bg)') : badge('Active', '#2FA35A', 'var(--gx-good-bg)'),
         u.updated ? new Date(u.updated).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—',
@@ -1569,8 +1570,8 @@ class Component extends DCLogic {
           h('label', { display: 'flex', flexDirection: 'column', gap: 6 }, lab('Name'),
             e('input', { type: 'text', value: D0.name, placeholder: 'e.g. Dispatcher Bali · Andi', onChange: ev => set({ name: ev.target.value }), style: { width: '100%', maxWidth: 360, boxSizing: 'border-box', padding: '8px 11px', border: '1px solid var(--gx-ln)', borderRadius: 3, font: sans, outline: 'none' } })),
           h('div', { display: 'flex', flexDirection: 'column', gap: 6 }, lab('Role'),
-            h('div', { display: 'flex', alignSelf: 'flex-start', border: '1px solid var(--gx-ln)', borderRadius: 3, overflow: 'hidden' }, seg('viewer', 'Viewer'), seg('dispatcher', 'Dispatcher'), seg('admin', 'Admin')),
-            h('span', { font: small, color: 'var(--gx-mut)' }, admin ? 'Admin: every menu, every planner setting and Role management.' : D0.role === 'viewer' ? 'Viewer: only the menus ticked below, read only. On IDS pages: the map and the dispatch board with live ETAs; cannot move jobs, change statuses, check-out times, teams or settings.' : 'Dispatcher: only the menus ticked below. On IDS pages: the map, the dispatch board and team setup.')),
+            h('div', { display: 'flex', alignSelf: 'flex-start', border: '1px solid var(--gx-ln)', borderRadius: 3, overflow: 'hidden' }, seg('viewer', 'Viewer'), seg('team', 'FO Maintenance'), seg('dispatcher', 'Dispatcher'), seg('admin', 'Admin')),
+            h('span', { font: small, color: 'var(--gx-mut)' }, admin ? 'Admin: every menu, every planner setting and Role management.' : D0.role === 'team' ? 'FO Maintenance: only the menus ticked below, read only, except on IDS pages (tick IDS WWR and/or IDS WCM): may change the team names and the GX One technicians of each team on the dispatch board. Cannot move jobs, change statuses, ETAs or settings.' : D0.role === 'viewer' ? 'Viewer: only the menus ticked below, read only. On IDS pages: the map and the dispatch board with live ETAs; cannot move jobs, change statuses, check-out times, teams or settings.' : 'Dispatcher: only the menus ticked below. On IDS pages: the map, the dispatch board and team setup.')),
           h('div', { display: 'flex', flexDirection: 'column', gap: 8 }, lab('Menus'),
             h('div', { display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(220px,1fr))', gap: '8px 16px' }, ...Component.MENUS.map(box))),
           h('div', { display: 'flex', flexWrap: 'wrap', gap: 8 },
@@ -1590,7 +1591,7 @@ class Component extends DCLogic {
   ensureDispatch() {
     if (this.DSPS || this.dspLoading) return;
     this.dspLoading = true;
-    Promise.all([import('./gxdispatch.js?v=2026-12-02c'), import('./gxmap.js?v=2026-12-01l')]).then(([X, M]) => {
+    Promise.all([import('./gxdispatch.js?v=2026-12-03a'), import('./gxmap.js?v=2026-12-01l')]).then(([X, M]) => {
       this.GM = this.GM || M;
       const mk = type => {
         const d = X.createDispatch({ React, map: M, type, palette: Component.TEAM_PAL, onChange: () => this.setState(s => ({ dspTick: s.dspTick + 1 })) });
@@ -1600,7 +1601,7 @@ class Component extends DCLogic {
         d.onLocate = i => { if (this.mapApi) this.mapApi.focus(i); if (this.mapFrameEl) this.mapFrameEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
         d.onPan = (lat, lng) => { if (this.mapApi && this.mapApi.panTo) this.mapApi.panTo(lat, lng, 16); if (this.mapFrameEl) this.mapFrameEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
         // One shared plan for everyone, kept by the Apps Script proxy.
-        if (this.D && this.D.idsGet) d.api = { get: (t, since) => this.D.idsGet(t, since), post: b => this.D.idsPost(b), eta: b => this.D.etaPost ? this.D.etaPost(b) : Promise.resolve(null), sched: b => this.D.schedPost ? this.D.schedPost(b) : Promise.resolve(null), hist: (t, b, q) => this.D.idsHistGet(t, b, q), histPost: b => this.D.idsHistPost(b) };
+        if (this.D && this.D.idsGet) d.api = { get: (t, since) => this.D.idsGet(t, since), post: b => this.D.idsPost(b), team: this.D.idsTeamPost ? b => this.D.idsTeamPost(b) : null, eta: b => this.D.etaPost ? this.D.etaPost(b) : Promise.resolve(null), sched: b => this.D.schedPost ? this.D.schedPost(b) : Promise.resolve(null), hist: (t, b, q) => this.D.idsHistGet(t, b, q), histPost: b => this.D.idsHistPost(b) };
         d.user = (this.state.me && this.state.me.name) || '';
         return d;
       };
@@ -1630,7 +1631,8 @@ class Component extends DCLogic {
           h('span', { font: "500 12px 'Inter',system-ui,sans-serif", color: this.dspError ? 'var(--gx-bad)' : 'var(--gx-mut)' }, this.dspError || 'Loading the dispatch planner…')), mapBox, full, hideF, "500 12px 'Inter',system-ui,sans-serif") })] };
     }
     this.DSP.limited = !this.isAdmin();
-    this.DSP.readOnly = !!(this.state.me && this.state.me.role === 'viewer');
+    this.DSP.readOnly = !!(this.state.me && (this.state.me.role === 'viewer' || this.state.me.role === 'team'));
+    this.DSP.teamEdit = !!(this.state.me && this.state.me.role === 'team');
     Object.values(this.DSPS).forEach(d => { d.active = d === this.DSP; d.arrOn = false; });
     this.DSP.dataAt = (m && m.loadedAt) || this._mapAt || (this._mapAt = Date.now());
     const T = this.track, L = T && T.link;
@@ -3529,7 +3531,7 @@ class Component extends DCLogic {
         });
       })(),
       navEnter: this.navEnter, navLeave: this.navLeave,
-      meName: S.me ? S.me.name + ' · ' + (S.me.role === 'admin' ? 'Admin' : S.me.role === 'viewer' ? 'Viewer' : 'Dispatcher') : '', onLogout: this.logout,
+      meName: S.me ? S.me.name + ' · ' + (S.me.role === 'admin' ? 'Admin' : S.me.role === 'viewer' ? 'Viewer' : S.me.role === 'team' ? 'FO Maintenance' : 'Dispatcher') : '', onLogout: this.logout,
       ...(() => {
         // Slide-out menu on every screen size (2026-12-01): hover the MENU strip. It lies over the page.
         return { navX: S.navOpen ? 'translateX(0)' : 'translateX(-222px)', navShadow: S.navOpen ? '8px 0 30px rgba(0,0,0,0.18)' : 'none',

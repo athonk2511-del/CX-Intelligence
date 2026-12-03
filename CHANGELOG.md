@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-03 (Role baru: FO Maintenance)
+
+### Added
+
+- Role **FO Maintenance** (`team`) di Role management. Seperti Viewer (hanya melihat menu yang dicentang), tetapi di board IDS boleh mengubah **nama team** dan **teknisi GX One** tiap team (pasang, lepas, "ikuti GX One") untuk plan hari ini dan besok.
+- Proxy: action `idsteam` (roles.gs LIVE27). Hanya nama dan teknisi satu team yang disimpan; rute, urutan, status, ETA dan pengaturan tidak bisa diubah oleh role ini. Simpan plan biasa (`ids`), history, tracking, snapshot jadwal dan AI tetap ditolak untuk role ini.
+- Tes: `tests/ids_team.test.mjs`.
+
 ## 2026-12-02 e (API jadwal: token di header Authorization, dokumentasi Postman)
 
 ### Changed

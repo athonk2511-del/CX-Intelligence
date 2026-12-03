@@ -31,7 +31,7 @@ Ganti token: jalankan **gxScheduleKeyNew** (token lama langsung tidak berlaku).
 
 ## 2. Endpoint
 
-Base URL: alamat gateway, misalnya `https://gx-ids-api.<akun>.workers.dev`.
+Base URL: `https://cx.dps.globalxtreme.net` (nginx server dashboard meneruskan `/api/v1/` ke gateway, lihat `deploy/ids-api.nginx.conf`). Alamat gateway langsung `https://gx-ids-api.athonk-2511.workers.dev` juga bisa.
 
 Header: `Authorization: {{ids_token}}` (boleh juga `Bearer {{ids_token}}`).
 

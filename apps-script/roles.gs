@@ -1,9 +1,12 @@
-/* VERSI: LIVE26 (2026-12-02) */
+/* VERSI: LIVE27 (2026-12-03) */
 /* CX Intelligence — users and roles for the Apps Script proxy.
  *
  * Add this file to the proxy project (Apps Script editor → + → Script, name it "roles").
  * Then rename your existing doGet to doGetData_ and your existing doPost (if any) to doPostData_.
  * Nothing inside those functions changes. See ROLE_SETUP.md for the full steps.
+ *
+ * Roles: admin, dispatcher, viewer, and team ("FO Maintenance": views like a viewer, and on IDS changes only the team names and
+ * the GX One technicians of the teams of today's or tomorrow's plan, through action "idsteam").
  *
  * Script properties used:
  *   GX_USERS     JSON list of users, written by the dashboard's Role management page. Do not edit by hand.
@@ -67,6 +70,9 @@ function gxIsOwnerKey_(key) {
   return ok;
 }
 
+// The four roles. Anything else counts as dispatcher, as before.
+function gxRole_(r) { return r === 'admin' || r === 'viewer' || r === 'team' ? r : 'dispatcher'; }
+
 // Who a key belongs to: { name, role, menus } or null. Role-managed users first; any other key that the
 // original proxy accepts is the owner, with full admin rights.
 function gxUser_(key) {
@@ -77,7 +83,7 @@ function gxUser_(key) {
     const u = hit.u;
     if (u.disabled) return null;
     const admin = u.role === 'admin';
-    return { name: u.name || 'User', role: admin ? 'admin' : u.role === 'viewer' ? 'viewer' : 'dispatcher', menus: admin ? '*' : (u.menus || []).filter(m => GX_MENUS.indexOf(m) !== -1), managed: true };
+    return { name: u.name || 'User', role: gxRole_(u.role), menus: admin ? '*' : (u.menus || []).filter(m => GX_MENUS.indexOf(m) !== -1), managed: true };
   }
   if (gxIsOwnerKey_(key)) return { name: 'Owner', role: 'admin', menus: '*', managed: false };
   return null;
@@ -133,8 +139,10 @@ function doPost(e) {
   if (req.action === 'schedule') return typeof gxSchedApiPost_ === 'function' ? gxSchedApiPost_(req) : gxJson_({ status: { code: 503, message: 'schedule.gs is not in the proxy project yet' }, result: null });
   const user = gxUser_(req.key);
   if (!user) return gxJson_({ error: 'UNAUTHORIZED' });
-  // Viewers read the IDS board and tracking; they change nothing.
-  if (user.role === 'viewer' && (req.action === 'ids' || req.action === 'idshist' || req.action === 'track' || req.action === 'ai' || req.action === 'sched')) return gxJson_({ error: 'View only: this account cannot change the plan.' });
+  // FO Maintenance: team names and technicians only.
+  if (req.action === 'idsteam') return gxIdsTeamPost_(user, req);
+  // Viewers read the IDS board and tracking; they change nothing. FO Maintenance the same, apart from idsteam above.
+  if ((user.role === 'viewer' || user.role === 'team') && (req.action === 'ids' || req.action === 'idshist' || req.action === 'track' || req.action === 'ai' || req.action === 'sched')) return gxJson_({ error: 'View only: this account cannot change the plan.' });
   // Live work orders: a screen that still plans from the CSV files (an old version, not reloaded) may not change the shared
   // plan or the ETA answers.
   if ((req.action === 'ids' || req.action === 'eta' || req.action === 'idshist' || req.action === 'sched') && typeof gxWoMode_ === 'function' && gxWoMode_() === 'live' && req.src !== 'live')
@@ -167,7 +175,7 @@ function gxUsersApi_(req) {
     const list = () => Object.keys(all).map(id => view(id, all[id])).sort((a, b) => String(a.name).localeCompare(String(b.name)));
     const clean = () => ({
       name: String(d.name || '').trim().slice(0, 60),
-      role: d.role === 'admin' ? 'admin' : d.role === 'viewer' ? 'viewer' : 'dispatcher',
+      role: gxRole_(d.role),
       menus: (Array.isArray(d.menus) ? d.menus : []).map(String).filter(m => GX_MENUS.indexOf(m) !== -1),
       disabled: !!d.disabled,
     });
@@ -328,6 +336,52 @@ function gxIdsPost_(user, req) {
       gxIdsSave_(type, st);
     }
     return gxJson_({ ids: st, conflicts: conflicts });
+  } finally { lock.releaseLock(); }
+}
+
+// POST { action: 'idsteam', type, plan: <branch>, date, n, name?, tx? }: the name and GX One technicians of one team of
+// one plan, and nothing else. For FO Maintenance (role team); admins and dispatchers may use it too. The rest of the plan
+// (routes, statuses, settings) is never touched, so a stale screen cannot undo the dispatcher's work.
+function gxIdsTeamPost_(user, req) {
+  const type = gxIdsType_(req.type);
+  if (user.role === 'viewer' || !gxIdsCanUse_(user, type)) return gxJson_({ error: 'View only: this account cannot change the plan.' });
+  const name = String(req.plan || ''), n = Math.floor(+req.n), date = String(req.date || '');
+  if (!name || !(n >= 0 && n < 60) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return gxJson_({ error: 'Bad request' });
+  const today = Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyy-MM-dd');
+  if (date < today) return gxJson_({ error: 'Plan hari yang sudah lewat tidak bisa diubah.' });
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const st = gxIdsLoad_(type, true); st.revs = st.revs || {}; st.plans = st.plans || {}; st.log = st.log || [];
+    const P = st.plans[name];
+    if (!P || P.date !== date || !Array.isArray(P.tx) || !Array.isArray(P.teams)) return gxJson_({ error: 'Plan ' + name + ' sudah berubah. Muat ulang halaman, lalu ulangi.', ids: st });
+    if (n >= Math.max(P.teams.length, P.tx.length)) return gxJson_({ error: 'Team tidak ada di plan ini.', ids: st });
+    const was = String((P.nm || [])[n] || '').trim() || 'Team ' + (n + 1);
+    let changed = false;
+    if (req.name !== undefined && req.name !== null) {
+      const nm = (P.nm || []).slice(); while (nm.length <= n) nm.push('');
+      const v = String(req.name).replace(/\s+/g, ' ').trim().slice(0, 40);
+      if (nm[n] !== v) { nm[n] = v; P.nm = nm; changed = true; }
+    }
+    if (req.tx && typeof req.tx === 'object') {
+      const x = req.tx, tx = P.tx.slice(); while (tx.length <= n) tx.push(null);
+      const t = Object.assign({}, tx[n] || {});
+      if (x.gx != null) t.gx = String(x.gx).slice(0, 600);
+      ['gxd', 'gxn'].forEach(function (k) { if (x[k] != null) t[k] = String(x[k]).slice(0, 40); });
+      ['auto', 'off'].forEach(function (k) { if (x[k] != null) t[k] = x[k] ? 1 : 0; });
+      if (x.at != null && isFinite(+x.at)) t.at = +x.at;
+      if (JSON.stringify(t) !== JSON.stringify(tx[n] || {})) { tx[n] = t; P.tx = tx; changed = true; }
+    }
+    if (!changed) return gxJson_({ ids: st });
+    P.touched = true;
+    const id = 'plan:' + name;
+    st.revs[id] = (st.revs[id] || 0) + 1;
+    const now = Date.now(), msg = String(req.msg || '').slice(0, 300) || (was + ': nama atau teknisi team diubah');
+    st.log.unshift({ id: now.toString(36) + Math.random().toString(36).slice(2, 7), at: now, t: Utilities.formatDate(new Date(now), 'Asia/Makassar', 'dd MMM HH:mm'), msg: msg + ' (' + name + ')', by: user.name });
+    st.log = st.log.slice(0, GX_IDS_LOG);
+    st.rev = (st.rev || 0) + 1; st.at = now; st.by = user.name;
+    gxIdsSave_(type, st);
+    return gxJson_({ ids: st });
   } finally { lock.releaseLock(); }
 }
 

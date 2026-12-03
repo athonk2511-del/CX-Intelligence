@@ -6,7 +6,7 @@ function gasStub(now) {
     cache, props, files, writes: 0,
     CacheService: { getScriptCache: () => ({ get: k => cache.has(k) ? cache.get(k) : null, put: (k, v) => { cache.set(k, String(v)); }, remove: k => cache.delete(k),
       putAll: m => Object.keys(m).forEach(k => cache.set(k, String(m[k]))), getAll: ks => { const o = {}; ks.forEach(k => { if (cache.has(k)) o[k] = cache.get(k); }); return o; } }) },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: k => props.has(k) ? props.get(k) : null, setProperty: (k, v) => props.set(k, String(v)), deleteProperty: k => props.delete(k), getKeys: () => [...props.keys()] }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => props.has(k) ? props.get(k) : null, setProperty: (k, v) => props.set(k, String(v)), deleteProperty: k => props.delete(k), setProperties: m => Object.keys(m).forEach(k => props.set(k, String(m[k]))), getKeys: () => [...props.keys()] }) },
     DriveApp: {
       createFile: (name, content) => { const id = 'f' + (++fid); files.set(id, String(content)); return S.DriveApp.getFileById(id); },
       getFileById: id => { if (!files.has(id)) throw new Error('no file'); return { getId: () => id, getBlob: () => ({ getDataAsString: () => files.get(id) }), setContent: c => { S.writes++; files.set(id, String(c)); } }; },

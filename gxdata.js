@@ -1,4 +1,4 @@
-// VERSI: LIVE23 (2026-12-02)
+// VERSI: LIVE27 (2026-12-03)
 // GlobalXtreme BI — Google Sheets data layer.
 // Pushes aggregation into Google's Visualization Query API so the dashboard
 // stays fast as the source sheet grows to a full year of rows.
@@ -1957,7 +1957,7 @@ export async function whoami() {
     let out = null; try { out = JSON.parse(text); } catch (e) {}
     const u = out && out.gxUser;
     if (!u) return { name: 'Owner', role: ROLE_ADMIN, menus: '*', legacy: true };
-    return { name: String(u.name || 'User'), role: u.role === ROLE_ADMIN ? ROLE_ADMIN : u.role === 'viewer' ? 'viewer' : 'dispatcher', menus: u.role === ROLE_ADMIN ? '*' : (Array.isArray(u.menus) ? u.menus.map(String) : []) };
+    return { name: String(u.name || 'User'), role: u.role === ROLE_ADMIN ? ROLE_ADMIN : u.role === 'viewer' || u.role === 'team' ? u.role : 'dispatcher', menus: u.role === ROLE_ADMIN ? '*' : (Array.isArray(u.menus) ? u.menus.map(String) : []) };
   }
   throw new Error('Access key rejected');
 }
@@ -1993,6 +1993,16 @@ export async function idsPost(body) {
   const text = await res.text();
   let out; try { out = JSON.parse(text); } catch (e) { throw new Error('The proxy did not answer the shared plan request.'); }
   if (out.error) throw new Error(out.error === 'UNAUTHORIZED' ? 'Access key rejected' : out.error);
+  return out;
+}
+
+// FO Maintenance (role team): the name and GX One technicians of one team of one plan (roles.gs, action idsteam).
+// body: { type, plan, date, n, name?, tx?, msg }. Answers the whole shared plan.
+export async function idsTeamPost(body) {
+  const k = readKey();
+  const res = await fetch(PROXY_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'idsteam', key: k, ...body }) });
+  let out; try { out = JSON.parse(await res.text()); } catch (e) { throw new Error('The proxy did not answer. Paste roles.gs LIVE27 and deploy a new version.'); }
+  if (out.error) { const err = new Error(out.error === 'UNAUTHORIZED' ? 'Access key rejected' : out.error === 'Unknown action' || /^Bad request/.test(out.error) ? 'The proxy cannot save team names yet. Paste roles.gs LIVE27 and deploy a new version.' : out.error); err.ids = out.ids || null; throw err; }
   return out;
 }
 
