@@ -3,7 +3,7 @@
 The dashboard is a static page, so the real gatekeeper is the Apps Script proxy. Role management therefore has two halves:
 
 - **Dashboard** (this repository): shows each user only the menus given to them. Dispatchers on an IDS page see the map, the dispatch board and team setup (available teams and crew).
-- **Apps Script proxy**: knows which user an access key belongs to, and answers only the sheet tabs that user's menus need. A dispatcher key cannot read CSAT, chat or other tabs, even outside the dashboard.
+- **Apps Script proxy**: checks the Google sign-in (email registered in Role management), knows which user each request belongs to, and answers only the sheet tabs that user's menus need. A dispatcher key cannot read CSAT, chat or other tabs, even outside the dashboard.
 - **Shared IDS plan**: the proxy also keeps one IDS plan (WWR and WCM) for everyone. A change on one screen shows on every other screen within about 10 seconds.
 
 Until step 1–4 are done, the dashboard keeps working as before: every existing key is treated as the owner (Admin).
@@ -38,18 +38,25 @@ Deploy → Manage deployments → edit the current deployment → Version: **New
 
 Since 2026-10-25 `roles.gs` reads the Drive CSV folder for dispatchers. The first time, Apps Script asks for permission: **Review permissions** → choose the account that owns the proxy (it must be able to open the CSV folder) → **Advanced** → **Go to … (unsafe)** → **Allow**. If no prompt appears, run any function once from the editor (for example select `doGet` → Run) to trigger it, then deploy the new version again.
 
-## 5. Add users
+## 5. Add users (sign-in with email, since LIVE28)
 
-Open the dashboard with your owner key → **Role management** → **+ Add user**:
+Everyone signs in on the dashboard's login page with **Sign in with Google**. The proxy checks the Google account and looks up its email in Role management, so only registered emails get in. Nobody needs to type a key.
+
+**First time (once):** open the login page → **Use an access key instead** → type your owner key → **Role management** → **+ Add user** → your own name and Google email, role **Admin** → **Create user**. From then on you sign in with Google like everyone else.
+
+Then for every colleague: **Role management** → **+ Add user**:
 
 1. Name, for example `Dispatcher Bali · Andi`.
-2. Role: **Viewer** (only the ticked menus, read only), **Dispatcher** (only the ticked menus) or **Admin** (everything, including Role management).
-3. Menus: a new dispatcher starts with *IDS · WWR wiredown* and *IDS · WCM maintenance*.
-4. **Create user and key**. Copy the key and send it to the user privately. It is shown once.
+2. Email: the Google account they sign in with (office Google account or any Gmail). One email per user.
+3. Role: **Viewer** (only the ticked menus, read only), **FO Maintenance** (like Viewer, plus team names and technicians on IDS), **Dispatcher** (only the ticked menus) or **Admin** (everything, including Role management).
+4. Menus: a new dispatcher starts with *IDS · WWR wiredown* and *IDS · WCM maintenance*.
+5. **Create user**. Nothing to send: tell them to open the dashboard and press Sign in with Google.
 
-The user opens the dashboard, types the key once, and sees only their menus. Dispatchers read the data through the proxy (the same Drive CSV files as admins), so they need no Google sign-in and no access to the Drive folder.
+Users made before LIVE28 have no email yet: the list shows *No email yet* in red. Press **Edit**, add the email, **Save changes**. Until then they can still use their old access key.
 
-**Disable** stops a key at once, **New key** replaces it, **Remove** deletes the user.
+**Disable** and **Remove** stop access at once. **New backup key** signs the user out on every device and shows a new backup key (only needed if someone cannot use Google sign-in).
+
+Everyone, admins included, reads the Drive CSV files through the proxy, so nobody needs access to the Drive folder.
 
 ## Viewer role
 

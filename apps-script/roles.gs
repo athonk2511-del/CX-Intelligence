@@ -1,9 +1,13 @@
-/* VERSI: LIVE27 (2026-12-03) */
+/* VERSI: LIVE28 (2026-12-03) */
 /* CX Intelligence — users and roles for the Apps Script proxy.
  *
  * Add this file to the proxy project (Apps Script editor → + → Script, name it "roles").
  * Then rename your existing doGet to doGetData_ and your existing doPost (if any) to doPostData_.
  * Nothing inside those functions changes. See ROLE_SETUP.md for the full steps.
+ *
+ * Sign-in (LIVE28): everyone signs in with Google on the dashboard's login page. The proxy checks the Google ID token
+ * (action "login") and answers the access key of the user whose email is registered in Role management, so all other
+ * requests keep using that key. Typing an access key still works as a backup sign-in.
  *
  * Roles: admin, dispatcher, viewer, and team ("FO Maintenance": views like a viewer, and on IDS changes only the team names and
  * the GX One technicians of the teams of today's or tomorrow's plan, through action "idsteam").
@@ -23,6 +27,8 @@
 
 const GX_PROP_USERS = 'GX_USERS';
 const GX_PROP_DATA_KEY = 'GX_DATA_KEY';
+// The dashboard's Google sign-in client (same as GOOGLE_CLIENT_ID in gxdata.js). Only ID tokens made for it are accepted.
+const GX_GOOGLE_CLIENT_ID = '591013784266-8p4uqdchkb4gk7gjcmfh4181g186d5fi.apps.googleusercontent.com';
 
 // Sheet tabs (gid) each dashboard menu reads. A non-admin user may read only the tabs of the menus given
 // to them. Tickets is always allowed: every page reads it for the period list.
@@ -132,6 +138,7 @@ function doGet(e) {
 function doPost(e) {
   let req = {};
   try { req = JSON.parse(e.postData.contents); } catch (err) { return gxJson_({ error: 'Bad request' }); }
+  if (req.action === 'login') return gxLogin_(req);
   if (req.action === 'users') return gxUsersApi_(req);
   // Surveys: respondents have no key, so survey.gs checks the key itself where needed.
   if (req.action === 'survey') return typeof gxSurveyApi_ === 'function' ? gxSurveyApi_(req) : gxJson_({ ok: false, error: 'survey.gs is not in the proxy project yet. See SURVEY_SETUP.md.' });
@@ -171,10 +178,11 @@ function gxUsersApi_(req) {
   lock.waitLock(10000);
   try {
     const all = gxUsers_(), d = req.data || {};
-    const view = (id, u) => ({ id: id, name: u.name, role: u.role, menus: u.menus || [], disabled: !!u.disabled, created: u.created || '', updated: u.updated || '', keyHint: '…' + String(u.key || '').slice(-4) });
+    const view = (id, u) => ({ id: id, name: u.name, email: u.email || '', role: u.role, menus: u.menus || [], disabled: !!u.disabled, created: u.created || '', updated: u.updated || '', keyHint: '…' + String(u.key || '').slice(-4) });
     const list = () => Object.keys(all).map(id => view(id, all[id])).sort((a, b) => String(a.name).localeCompare(String(b.name)));
     const clean = () => ({
       name: String(d.name || '').trim().slice(0, 60),
+      email: gxEmail_(d.email),
       role: gxRole_(d.role),
       menus: (Array.isArray(d.menus) ? d.menus : []).map(String).filter(m => GX_MENUS.indexOf(m) !== -1),
       disabled: !!d.disabled,
@@ -184,6 +192,10 @@ function gxUsersApi_(req) {
     if (req.op === 'save') {
       const c = clean();
       if (!c.name) return gxJson_({ error: 'Name is required.' });
+      if (String(d.email || '').trim() && !c.email) return gxJson_({ error: 'That email address is not valid.' });
+      if (!c.email && !(d.id && all[d.id])) return gxJson_({ error: 'Email is required: the user signs in with it.' });
+      const twin = c.email && Object.keys(all).find(id => id !== d.id && gxEmail_(all[id].email) === c.email);
+      if (twin) return gxJson_({ error: c.email + ' is already used by ' + (all[twin].name || 'another user') + '.' });
       if (d.id && all[d.id]) {
         all[d.id] = Object.assign(all[d.id], c, { updated: now });
         gxSaveUsers_(all);
@@ -208,6 +220,37 @@ function gxUsersApi_(req) {
     }
     return gxJson_({ error: 'Unknown operation.' });
   } finally { lock.releaseLock(); }
+}
+
+// A clean, lower-case email address, or '' when it does not look like one.
+function gxEmail_(v) {
+  const s = String(v || '').trim().toLowerCase().slice(0, 120);
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? s : '';
+}
+
+// Google sign-in. req.idToken is the ID token from the dashboard's "Sign in with Google" button. Google checks it
+// (tokeninfo); then the email must be registered in Role management. Answers { gxLogin: { key, name, role, menus } }.
+function gxLogin_(req) {
+  const tok = String((req && req.idToken) || '');
+  if (!tok || tok.length > 4096) return gxJson_({ error: 'Sign-in failed. Try again.' });
+  let info = null;
+  try {
+    const res = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo', { method: 'post', payload: { id_token: tok }, muteHttpExceptions: true });
+    if (res.getResponseCode() === 200) info = JSON.parse(res.getContentText());
+  } catch (e) { return gxJson_({ error: 'Google could not be reached. Try again in a minute.' }); }
+  const exp = info ? Number(info.exp) * 1000 : 0;
+  if (!info || info.aud !== GX_GOOGLE_CLIENT_ID || !/^(https:\/\/)?accounts\.google\.com$/.test(String(info.iss || '')) ||
+      String(info.email_verified) !== 'true' || !(exp > Date.now())) return gxJson_({ error: 'Google sign-in could not be checked. Try again.' });
+  const email = gxEmail_(info.email);
+  if (!email) return gxJson_({ error: 'Google sign-in could not be checked. Try again.' });
+  const all = gxUsers_();
+  const id = Object.keys(all).find(k => all[k] && gxEmail_(all[k].email) === email);
+  if (!id) return gxJson_({ error: email + ' is not registered for CX Intelligence. Ask the dashboard admin to add it in Role management.' });
+  const u = all[id];
+  if (u.disabled) return gxJson_({ error: 'The account for ' + email + ' is disabled. Ask the dashboard admin.' });
+  if (!u.key) return gxJson_({ error: 'The account for ' + email + ' has no access yet. Ask the dashboard admin to press New key.' });
+  const me = gxUser_(u.key);
+  return gxJson_({ gxLogin: { key: u.key, name: me.name, email: email, role: me.role, menus: me.menus } });
 }
 
 /* ---------- shared IDS plan ----------

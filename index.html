@@ -287,14 +287,14 @@ class Component extends DCLogic {
     window.addEventListener('keydown', this.onUndoKey);
     document.addEventListener('fullscreenchange', this.onFsChange);
     try {
-      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-03a'), import('./gxcharts-v2.js?v=2026-12-01n')]);
+      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-03b'), import('./gxcharts-v2.js?v=2026-12-01n')]);
       this.D = D; this.charts = C.makeCharts(React); this.PAL = C.PALETTE;
       D.setSheetUrl(this.props.sheetUrl);
       if (D.onCsvProgress) this.offCsv = D.onCsvProgress(ev => this.onCsvBatch(ev));
-      // Who is this access key? Decides the menus. Non-admins read the same Drive CSV files through the proxy
-      // (no Google sign-in), so every screen plans from the same work orders.
+      // Who signed in? Decides the menus. Everyone (admins too, since LIVE28) reads the Drive CSV files through the proxy,
+      // so there is one sign-in only and every screen plans from the same work orders.
       const me = D.whoami ? await D.whoami() : { name: 'Owner', role: 'admin', menus: '*' };
-      if (me.role !== 'admin') { if (D.useProxyDrive) D.useProxyDrive(); else if (D.setDrive) D.setDrive(false); }
+      if (!me.legacy) { if (D.useProxyDrive) D.useProxyDrive(); else if (D.setDrive) D.setDrive(false); }
       const view = this.canSee(this.state.view, me) ? this.state.view : this.firstView(me);
       this.setState({ me, view });
       const index = await this.bootIndex(view);
@@ -1496,9 +1496,9 @@ class Component extends DCLogic {
       const out = await this.D.users(op, data);
       this.setState(s => ({
         data: { ...s.data, roles: { ...(s.data.roles || {}), users: out.users || [], error: null } },
-        rolesKey: out.newKey ? { name: label || (data && data.name) || '', key: out.newKey } : (op === 'save' || op === 'delete' ? null : s.rolesKey),
+        rolesKey: out.newKey && op === 'rekey' ? { name: label || (data && data.name) || '', key: out.newKey } : (op === 'save' || op === 'delete' ? null : s.rolesKey),
         rolesDraft: null, rolesBusy: false,
-        rolesMsg: { ok: true, text: { save: 'Saved.', rekey: 'New key created. The old key no longer works.', delete: 'User removed. Their key no longer works.' }[op] || 'Done.' },
+        rolesMsg: { ok: true, text: { save: data && data.id ? 'Saved.' : 'User created. ' + ((data && data.email) || 'They') + ' can now sign in with Google.', rekey: 'New key created. The old key no longer works.', delete: 'User removed. Their key no longer works.' }[op] || 'Done.' },
       }));
     } catch (e) { this.setState({ rolesBusy: false, rolesMsg: { ok: false, text: e.message } }); }
   }
@@ -1519,7 +1519,7 @@ class Component extends DCLogic {
     const users = d.users || [];
     const D0 = S.rolesDraft;
     const kpis = [
-      { label: 'Users', value: String(users.length), sub: 'role-managed keys' },
+      { label: 'Users', value: String(users.length), sub: users.filter(u => !u.email).length ? users.filter(u => !u.email).length + ' without email (cannot sign in)' : 'all have an email' },
       { label: 'Dispatchers', value: String(users.filter(u => u.role === 'dispatcher').length), sub: users.filter(u => u.role === 'dispatcher' && u.disabled).length + ' disabled' },
       { label: 'Viewers', value: String(users.filter(u => u.role === 'viewer').length), sub: users.filter(u => u.role === 'viewer' && u.disabled).length + ' disabled · read only' },
       { label: 'FO Maintenance', value: String(users.filter(u => u.role === 'team').length), sub: users.filter(u => u.role === 'team' && u.disabled).length + ' disabled · view + team names' },
@@ -1529,26 +1529,26 @@ class Component extends DCLogic {
     if (!d.dataKey) cards.push(this.card('One step left on the proxy', { span: 12, body: h('p', { margin: 0, font: small, color: 'var(--gx-warn)' }, 'GX_DATA_KEY is not set in Script properties. Until it is, users created here can sign in but cannot load any data. Set it to one of your existing owner keys (ROLE_SETUP.md, step 3).') }));
     if (S.rolesKey) {
       const k = S.rolesKey;
-      cards.push(this.card('Access key for ' + (k.name || 'the user'), { span: 12, meta: 'shown once',
+      cards.push(this.card('Backup access key for ' + (k.name || 'the user'), { span: 12, meta: 'shown once',
         body: h('div', { display: 'flex', flexDirection: 'column', gap: 10 },
           h('div', { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
             e('code', { style: { padding: '8px 12px', background: 'var(--gx-soft)', border: '1px solid var(--gx-ln)', borderRadius: 3, font: "600 14px 'JetBrains Mono',ui-monospace,monospace", color: 'var(--gx-ink)', userSelect: 'all', wordBreak: 'break-all' } }, k.key),
             btn('copy', S.rolesCopied ? 'Copied' : 'Copy', () => { try { navigator.clipboard.writeText(k.key); } catch (x) {} this.setState({ rolesCopied: true }); setTimeout(() => this.setState({ rolesCopied: false }), 1500); }),
             btn('done', 'Done', () => this.setState({ rolesKey: null }))),
-          h('p', { margin: 0, font: small, color: 'var(--gx-text)' }, 'Copy it now and send it to ' + (k.name || 'the user') + ' privately. It is not shown again; if it is lost, use New key. The user opens the dashboard, types this key once, and sees only the menus given to them.')) }));
+          h('p', { margin: 0, font: small, color: 'var(--gx-text)' }, 'Normally not needed: users sign in with Google using their email. The old key no longer works, so this also signs the user out on every device. Send this key privately only if the user cannot use Google sign-in (login page → Use an access key instead).')) }));
     }
     const rows = users.map(u => {
       const arm = S.rolesArm === u.id;
       return [
-        h('div', { display: 'flex', flexDirection: 'column', gap: 2 }, h('span', { font: "600 13px 'Inter',system-ui,sans-serif" }, u.name), h('span', { font: "400 11px 'JetBrains Mono',ui-monospace,monospace", color: 'var(--gx-mut)' }, 'key ' + u.keyHint)),
+        h('div', { display: 'flex', flexDirection: 'column', gap: 2 }, h('span', { font: "600 13px 'Inter',system-ui,sans-serif" }, u.name), u.email ? h('span', { font: "400 12px 'Inter',system-ui,sans-serif", color: 'var(--gx-text)' }, u.email) : h('span', { font: "500 11px 'Inter',system-ui,sans-serif", color: 'var(--gx-bad)' }, 'No email yet: press Edit and add it'), h('span', { font: "400 11px 'JetBrains Mono',ui-monospace,monospace", color: 'var(--gx-mut)' }, 'backup key ' + u.keyHint)),
         u.role === 'admin' ? badge('Admin', 'var(--gx-acct)', 'var(--gx-acc-bg)') : u.role === 'viewer' ? badge('Viewer', 'var(--gx-text)', 'var(--gx-sf2)') : u.role === 'team' ? badge('FO Maintenance', '#7A5AF8', 'var(--gx-sf2)') : badge('Dispatcher', '#3B82D6', 'var(--gx-info-bg)'),
         u.role === 'admin' ? h('span', { color: 'var(--gx-mut)' }, 'All menus + Role management') : (u.menus && u.menus.length ? u.menus.map(label).join(', ') : h('span', { color: 'var(--gx-bad)' }, 'None')),
         u.disabled ? badge('Disabled', '#D9483B', 'var(--gx-bad-bg)') : badge('Active', '#2FA35A', 'var(--gx-good-bg)'),
         u.updated ? new Date(u.updated).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—',
         h('div', { display: 'flex', flexWrap: 'wrap', gap: 6 },
-          btn('ed' + u.id, 'Edit', () => this.setState({ rolesDraft: { id: u.id, name: u.name, role: u.role, menus: (u.menus || []).slice(), disabled: u.disabled }, rolesMsg: null }), false, S.rolesBusy),
-          btn('di' + u.id, u.disabled ? 'Enable' : 'Disable', () => this.rolesDo('save', { id: u.id, name: u.name, role: u.role, menus: u.menus, disabled: !u.disabled }), false, S.rolesBusy),
-          btn('rk' + u.id, 'New key', () => this.rolesDo('rekey', { id: u.id }, u.name), false, S.rolesBusy),
+          btn('ed' + u.id, 'Edit', () => this.setState({ rolesDraft: { id: u.id, name: u.name, email: u.email || '', role: u.role, menus: (u.menus || []).slice(), disabled: u.disabled }, rolesMsg: null }), false, S.rolesBusy),
+          btn('di' + u.id, u.disabled ? 'Enable' : 'Disable', () => this.rolesDo('save', { id: u.id, name: u.name, email: u.email || '', role: u.role, menus: u.menus, disabled: !u.disabled }), false, S.rolesBusy),
+          btn('rk' + u.id, 'New backup key', () => this.rolesDo('rekey', { id: u.id }, u.name), false, S.rolesBusy),
           btn('rm' + u.id, arm ? 'Click again to remove' : 'Remove', () => arm ? this.rolesDo('delete', { id: u.id }) : this.setState({ rolesArm: u.id }), false, S.rolesBusy, true)),
       ];
     });
@@ -1556,11 +1556,12 @@ class Component extends DCLogic {
       body: h('div', { display: 'flex', flexDirection: 'column', gap: 10 },
         users.length ? this.table(['User', 'Role', 'Menus', 'Status', 'Last change', ''], rows, { numeric: false, minWidth: 900 }) : h('p', { margin: 0, font: small, color: 'var(--gx-mut)' }, 'No users yet. Add the first dispatcher below.'),
         S.rolesMsg ? h('span', { font: small, color: S.rolesMsg.ok ? 'var(--gx-good)' : 'var(--gx-bad)' }, S.rolesMsg.text) : null,
-        D0 ? null : h('div', null, btn('add', '+ Add user', () => this.setState({ rolesDraft: { name: '', role: 'dispatcher', menus: ['dispatch', 'dispatchWcm'], disabled: false }, rolesMsg: null, rolesKey: null }), true, S.rolesBusy))),
-      note: 'Owner keys already kept in the Apps Script stay admins and do not appear here. Disable or Remove stops a key at once; New key replaces it. Menus decide what a user sees, and the proxy only answers the sheet tabs those menus need. Dispatchers on an IDS page see the map, the dispatch board and team setup (available teams and crew); other planner settings stay with admins.' }));
+        D0 ? null : h('div', null, btn('add', '+ Add user', () => this.setState({ rolesDraft: { name: '', email: '', role: 'dispatcher', menus: ['dispatch', 'dispatchWcm'], disabled: false }, rolesMsg: null, rolesKey: null }), true, S.rolesBusy))),
+      note: 'Everyone signs in with Google using the email shown here. Disable or Remove stops access at once; New backup key signs the user out everywhere. Owner keys kept in the Apps Script stay admins and do not appear here. Menus decide what a user sees, and the proxy only answers the sheet tabs those menus need. Dispatchers on an IDS page see the map, the dispatch board and team setup (available teams and crew); other planner settings stay with admins.' }));
     if (D0) {
       const set = p => this.setState(s => ({ rolesDraft: { ...s.rolesDraft, ...p } }));
       const admin = D0.role === 'admin';
+      const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(D0.email || '').trim());
       const seg = (v, l) => e('button', { key: v, type: 'button', onClick: () => set({ role: v }), style: { padding: '7px 14px', border: 'none', borderLeft: v !== 'viewer' ? '1px solid var(--gx-ln)' : 'none', background: D0.role === v ? 'var(--gx-inv)' : 'var(--gx-sf)', color: D0.role === v ? 'var(--gx-on-inv)' : 'var(--gx-ink)', font: sans, cursor: 'pointer' } }, l);
       const box = ([id, l]) => e('label', { key: id, style: { display: 'flex', alignItems: 'center', gap: 8, font: sans, color: admin ? 'var(--gx-mut2)' : 'var(--gx-ink)', cursor: admin ? 'default' : 'pointer' } },
         e('input', { type: 'checkbox', disabled: admin, checked: admin || D0.menus.indexOf(id) !== -1, onChange: ev => set({ menus: ev.target.checked ? D0.menus.concat([id]) : D0.menus.filter(x => x !== id) }), style: { accentColor: 'var(--gx-ink)' } }), l);
@@ -1569,14 +1570,18 @@ class Component extends DCLogic {
         body: h('div', { display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 760 },
           h('label', { display: 'flex', flexDirection: 'column', gap: 6 }, lab('Name'),
             e('input', { type: 'text', value: D0.name, placeholder: 'e.g. Dispatcher Bali · Andi', onChange: ev => set({ name: ev.target.value }), style: { width: '100%', maxWidth: 360, boxSizing: 'border-box', padding: '8px 11px', border: '1px solid var(--gx-ln)', borderRadius: 3, font: sans, outline: 'none' } })),
+          h('label', { display: 'flex', flexDirection: 'column', gap: 6 }, lab('Email (Google account used to sign in)'),
+            e('input', { type: 'email', value: D0.email || '', placeholder: 'e.g. andi@globalxtreme.net', autoComplete: 'off', onChange: ev => set({ email: ev.target.value }), style: { width: '100%', maxWidth: 360, boxSizing: 'border-box', padding: '8px 11px', border: '1px solid ' + (String(D0.email || '').trim() && !emailOk ? 'var(--gx-bad)' : 'var(--gx-ln)'), borderRadius: 3, font: sans, outline: 'none' } }),
+            h('span', { font: small, color: 'var(--gx-mut)' }, 'The user opens the dashboard, presses Sign in with Google and picks this account. Nothing to send them.')),
           h('div', { display: 'flex', flexDirection: 'column', gap: 6 }, lab('Role'),
             h('div', { display: 'flex', alignSelf: 'flex-start', border: '1px solid var(--gx-ln)', borderRadius: 3, overflow: 'hidden' }, seg('viewer', 'Viewer'), seg('team', 'FO Maintenance'), seg('dispatcher', 'Dispatcher'), seg('admin', 'Admin')),
             h('span', { font: small, color: 'var(--gx-mut)' }, admin ? 'Admin: every menu, every planner setting and Role management.' : D0.role === 'team' ? 'FO Maintenance: only the menus ticked below, read only, except on IDS pages (tick IDS WWR and/or IDS WCM): may change the team names and the GX One technicians of each team on the dispatch board. Cannot move jobs, change statuses, ETAs or settings.' : D0.role === 'viewer' ? 'Viewer: only the menus ticked below, read only. On IDS pages: the map and the dispatch board with live ETAs; cannot move jobs, change statuses, check-out times, teams or settings.' : 'Dispatcher: only the menus ticked below. On IDS pages: the map, the dispatch board and team setup.')),
           h('div', { display: 'flex', flexDirection: 'column', gap: 8 }, lab('Menus'),
             h('div', { display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(220px,1fr))', gap: '8px 16px' }, ...Component.MENUS.map(box))),
           h('div', { display: 'flex', flexWrap: 'wrap', gap: 8 },
-            btn('sv', D0.id ? 'Save changes' : 'Create user and key', () => this.rolesDo('save', D0), true, S.rolesBusy || !String(D0.name).trim() || (!admin && !D0.menus.length)),
+            btn('sv', D0.id ? 'Save changes' : 'Create user', () => this.rolesDo('save', D0), true, S.rolesBusy || !String(D0.name).trim() || !emailOk || (!admin && !D0.menus.length)),
             btn('cx', 'Cancel', () => this.setState({ rolesDraft: null }), false, S.rolesBusy)),
+          !emailOk ? h('span', { font: small, color: 'var(--gx-bad)' }, 'Add the email address the user signs in with.') : null,
           !admin && !D0.menus.length ? h('span', { font: small, color: 'var(--gx-bad)' }, 'Tick at least one menu.') : null) }));
     }
     return { kpis, cards };
@@ -3438,7 +3443,7 @@ class Component extends DCLogic {
       { id: 'dispatchArr', label: 'WWR · arrivals board', tag: '08', kicker: 'Intelligence Dispatch System', title: 'WWR · technician arrivals', sub: 'Every WWR work order in today\u2019s shared plan with its team, ETA and technician status, like an airport arrivals board. Pages turn by themselves for a TV; read only.' },
       { id: 'dispatchWcmArr', label: 'WCM · arrivals board', tag: '09', kicker: 'Intelligence Dispatch System', title: 'WCM · technician arrivals', sub: 'Every WCM work order in today\u2019s shared plan with its team, ETA and technician status, like an airport arrivals board. Pages turn by themselves for a TV; read only.' },
       { id: 'surveys', label: 'Surveys', tag: '12', kicker: 'Voice of customer', title: 'Survey builder', sub: 'Build customer and internal surveys, share them by link, read the results and download them as Excel or CSV. Surveys linked to CSAT feed the CSAT page and the executive figures. The period and branch filters do not apply here.' },
-      { id: 'roles', label: 'Role management', tag: '11', kicker: 'Access', title: 'Role management', sub: 'Give dispatchers and other colleagues their own access key and choose which menus they see. Only admins can open this page.' },
+      { id: 'roles', label: 'Role management', tag: '11', kicker: 'Access', title: 'Role management', sub: 'Register colleagues by their email address and choose their role and menus. They sign in with Google. Only admins can open this page.' },
       { id: 'none', label: 'No access', tag: '—', kicker: 'Access', title: 'No menus yet', sub: 'Your access key works, but no menus have been given to it yet.' },
       { id: 'settings', label: 'Tracking setup', tag: '10', kicker: 'Field team', title: 'Tracking setup', sub: 'Connect the dashboard to your own Traccar server. Settings are saved in this browser; demo data runs until a server is connected.' },
     ];

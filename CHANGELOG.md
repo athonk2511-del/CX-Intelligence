@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-03 b (Login satu pintu dengan email)
+
+### Changed
+
+- Halaman login baru: semua role (Admin, Dispatcher, Viewer, FO Maintenance) masuk dengan **Sign in with Google** memakai email yang terdaftar di Role management. Admin tidak lagi diminta access key lalu login Google kedua kali.
+- Proxy (roles.gs LIVE28): action `login` mengecek ID token Google (tokeninfo, client ID dashboard, email terverifikasi, belum kedaluwarsa), lalu mencari email itu di Role management. Email tidak terdaftar atau akun nonaktif ditolak.
+- Admin sekarang membaca file CSV Drive lewat proxy, sama seperti role lain (tidak ada popup Google Drive lagi).
+- Role management: kolom **Email** (wajib untuk user baru, unik, disimpan huruf kecil). User lama tanpa email ditandai merah sampai emailnya diisi. "New key" menjadi "New backup key": membuat user keluar di semua perangkat.
+- Access key tetap bisa dipakai sebagai cadangan ("Use an access key instead" di halaman login).
+- gxdata.js LIVE28, import `gxdata.js?v=2026-12-03b`.
+- Tes: `tests/login.test.mjs`.
+
 ## 2026-12-03 (Role baru: FO Maintenance)
 
 ### Added

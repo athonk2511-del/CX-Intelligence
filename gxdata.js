@@ -1,4 +1,4 @@
-// VERSI: LIVE27 (2026-12-03)
+// VERSI: LIVE28 (2026-12-03)
 // GlobalXtreme BI — Google Sheets data layer.
 // Pushes aggregation into Google's Visualization Query API so the dashboard
 // stays fast as the source sheet grows to a full year of rows.
@@ -45,7 +45,7 @@ const TOKEN_STORE = 'gx-google-token';
 let gTok = null, gTokP = null, gClient = null;
 try { const t = JSON.parse(sessionStorage.getItem(TOKEN_STORE) || 'null'); if (t && t.exp > Date.now() + 60000) gTok = t; } catch (e) {}
 function loadGis() {
-  if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
+  if (window.google && google.accounts && google.accounts.oauth2 && google.accounts.id) return Promise.resolve();
   return new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://accounts.google.com/gsi/client'; sc.onload = res; sc.onerror = () => rej(new Error('Could not load Google sign-in')); document.head.appendChild(sc); });
 }
 // The sign-in popup must open from a click, so show a button first.
@@ -234,35 +234,67 @@ let memKey = '';
 let keyPrompt = null;
 try { if (/[?&]logout\b/.test(location.search)) forgetKey(); } catch (e) {}
 
-function askKey(message) {
+/* Login page (LIVE28). Everyone signs in with Google; the proxy checks that the email is registered in Role management
+   and answers that user's access key, which is then used for every request as before. Typing an access key is kept as
+   a backup. */
+const escLogin = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+async function loginPost(idToken) {
+  let res;
+  try { res = await fetch(PROXY_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'login', idToken }) }); }
+  catch (e) { throw new Error('The dashboard server did not answer. Check the connection and try again.'); }
+  let out = null; try { out = JSON.parse(await res.text()); } catch (e) {}
+  if (out && out.gxLogin && out.gxLogin.key) return out.gxLogin;
+  const m = out && typeof out.error === 'string' ? out.error : '';
+  if (!m || m === 'Bad request' || m === 'UNAUTHORIZED' || /unknown action/i.test(m)) throw new Error('Email sign-in is not switched on yet: paste roles.gs LIVE28 into the Apps Script proxy and deploy a new version. Until then, use the access key below.');
+  throw new Error(m);
+}
+function askKey(message, bad) {
   if (keyPrompt) return keyPrompt;
   keyPrompt = new Promise(resolve => {
     const wrap = document.createElement('div');
-    wrap.setAttribute('style', 'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.55);padding:16px;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif');
+    wrap.setAttribute('data-gx-login', '');
+    wrap.setAttribute('style', 'position:fixed;inset:0;z-index:99999;overflow:auto;display:flex;align-items:center;justify-content:center;padding:24px 16px;background:radial-gradient(1200px 600px at 15% -10%,#fff6cc 0,transparent 60%),linear-gradient(160deg,#f8fafc 0,#eef2f7 100%);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#0f172a');
     wrap.innerHTML = `
-      <form style="background:#fff;color:#0f172a;border-radius:16px;padding:28px 24px;width:100%;max-width:380px;box-shadow:0 20px 50px rgba(0,0,0,.25)">
-        <div style="font-size:18px;font-weight:600;margin-bottom:6px">CX Intelligence</div>
-        <div style="font-size:14px;color:#475569;margin-bottom:18px">${message}</div>
-        <input type="password" autocomplete="current-password" placeholder="Access key" required
-          style="width:100%;box-sizing:border-box;font-size:15px;padding:11px 12px;border:1px solid #cbd5e1;border-radius:10px;outline:none">
-        <button type="submit" style="margin-top:14px;width:100%;font-size:15px;font-weight:600;padding:11px;border:0;border-radius:10px;background:#0f172a;color:#fff;cursor:pointer">Open dashboard</button>
-      </form>`;
-    const form = wrap.querySelector('form'), input = wrap.querySelector('input');
-    form.addEventListener('submit', ev => {
-      ev.preventDefault();
-      const k = input.value.trim();
-      if (!k) return;
-      saveKey(k); wrap.remove(); keyPrompt = null; resolve(k);
-    });
+      <div style="width:100%;max-width:400px">
+        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:32px 28px 26px;box-shadow:0 24px 60px rgba(15,23,42,.10)">
+          <img src="gx-wordmark.png" alt="globalxtreme" style="height:22px;display:block;margin-bottom:22px" onerror="this.remove()">
+          <div style="font-size:22px;font-weight:700;letter-spacing:-.01em;margin-bottom:6px">CX Intelligence</div>
+          <div style="font-size:14px;line-height:1.55;color:#475569;margin-bottom:22px">Sign in with your registered email address. Your menus and role come with your account.</div>
+          <div data-g style="display:flex;justify-content:center;min-height:44px"></div>
+          <div data-busy style="display:none;margin-top:12px;font-size:13px;color:#475569;text-align:center">Checking your account…</div>
+          <div data-msg role="alert" style="margin-top:12px;font-size:13px;line-height:1.5;color:#b91c1c;min-height:1em;text-align:center">${bad ? escLogin(message) : ''}</div>
+          <div style="margin-top:18px;padding-top:14px;border-top:1px solid #eef2f7;text-align:center">
+            <button type="button" data-alt style="border:0;background:none;color:#64748b;font-size:12.5px;cursor:pointer;text-decoration:underline">Use an access key instead</button>
+            <form data-kf style="display:none;margin-top:12px">
+              <input type="password" autocomplete="current-password" placeholder="Access key"
+                style="width:100%;box-sizing:border-box;font-size:14px;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;outline:none">
+              <button type="submit" style="margin-top:10px;width:100%;font-size:14px;font-weight:600;padding:10px;border:0;border-radius:10px;background:#0f172a;color:#fff;cursor:pointer">Open dashboard</button>
+            </form>
+          </div>
+        </div>
+        <div style="margin-top:14px;font-size:12px;color:#94a3b8;text-align:center">No access yet? Ask the dashboard admin to add your email in Role management.</div>
+      </div>`;
+    const $ = q => wrap.querySelector(q), msg = $('[data-msg]'), busy = $('[data-busy]'), form = $('[data-kf]'), input = form.querySelector('input');
+    const done = k => { saveKey(k); wrap.remove(); keyPrompt = null; resolve(k); };
+    $('[data-alt]').addEventListener('click', () => { form.style.display = form.style.display === 'none' ? 'block' : 'none'; if (form.style.display === 'block') input.focus(); });
+    form.addEventListener('submit', ev => { ev.preventDefault(); const k = input.value.trim(); if (k) done(k); });
     document.body.appendChild(wrap);
-    setTimeout(() => input.focus(), 0);
+    loadGis().then(() => {
+      google.accounts.id.initialize({ client_id: GOOGLE_CLIENT_ID, auto_select: false, cancel_on_tap_outside: true, ux_mode: 'popup',
+        callback: async r => {
+          msg.textContent = ''; busy.style.display = 'block';
+          try { const u = await loginPost(r && r.credential); done(u.key); }
+          catch (e) { busy.style.display = 'none'; msg.textContent = e.message; try { google.accounts.id.disableAutoSelect(); } catch (x) {} }
+        } });
+      google.accounts.id.renderButton($('[data-g]'), { type: 'standard', theme: 'filled_black', size: 'large', shape: 'pill', text: 'signin_with', logo_alignment: 'left', width: 300 });
+    }).catch(() => { msg.textContent = 'Google sign-in could not load. Check the connection, or use an access key.'; form.style.display = 'block'; });
   });
   return keyPrompt;
 }
 
 async function fetchProxy(gid, tq, retry = true, tries = 0) {
   let k = readKey();
-  if (!k) k = await askKey('Enter your access key to load the data.');
+  if (!k) k = await askKey('');
   const url = `${PROXY_URL}?gid=${encodeURIComponent(gid)}&tq=${encodeURIComponent(tq)}&key=${encodeURIComponent(k)}`;
   let res;
   // Apps Script drops some large requests ("Load failed" / HTTP 5xx): retry up to 3 times with a growing pause.
@@ -273,7 +305,7 @@ async function fetchProxy(gid, tq, retry = true, tries = 0) {
   if (text.indexOf('"UNAUTHORIZED"') !== -1) {
     forgetKey();
     if (!retry) throw new Error('Access key rejected');
-    await askKey('That access key was not accepted. Please try again.');
+    await askKey('Your sign-in has ended. Sign in again.', true);
     return fetchProxy(gid, tq, false);
   }
   return text;
@@ -1927,7 +1959,7 @@ export async function loadRetailBook() {
 export async function aiComplete(body) {
   if (!useProxy()) throw new Error('AI notes need the Apps Script proxy.');
   let k = readKey();
-  if (!k) k = await askKey('Enter your access key to load the data.');
+  if (!k) k = await askKey('');
   let res;
   try { res = await fetch(PROXY_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'ai', key: k, body }) }); }
   catch (e) { throw new Error('The Apps Script proxy did not answer the AI request. Add doPost from AI_SETUP.md, then Deploy → Manage deployments → edit → New version (keep "Who has access: Anyone").'); }
@@ -1947,13 +1979,13 @@ export async function whoami() {
   if (!useProxy()) return { name: 'Owner', role: ROLE_ADMIN, menus: '*', legacy: true };
   for (let attempt = 0; attempt < 2; attempt++) {
     let k = readKey();
-    if (!k) k = await askKey('Enter your access key to open the dashboard.');
+    if (!k) k = await askKey('');
     let text = '';
     try {
       const res = await fetch(`${PROXY_URL}?action=whoami&key=${encodeURIComponent(k)}`);
       text = await res.text();
     } catch (e) { throw new Error('The Apps Script proxy did not answer. Check the connection and press Re-sync data.'); }
-    if (text.indexOf('"UNAUTHORIZED"') !== -1) { forgetKey(); await askKey(attempt ? 'That access key is not active. Ask the dashboard admin for a new one.' : 'That access key was not accepted. Please try again.'); continue; }
+    if (text.indexOf('"UNAUTHORIZED"') !== -1) { forgetKey(); await askKey(attempt ? 'This account is not active. Ask the dashboard admin.' : 'Your sign-in is no longer valid (the account was changed or removed). Sign in again.', true); continue; }
     let out = null; try { out = JSON.parse(text); } catch (e) {}
     const u = out && out.gxUser;
     if (!u) return { name: 'Owner', role: ROLE_ADMIN, menus: '*', legacy: true };
@@ -1961,7 +1993,7 @@ export async function whoami() {
   }
   throw new Error('Access key rejected');
 }
-export function logout() { forgetKey(); googleSignOut(); }
+export function logout() { forgetKey(); googleSignOut(); try { window.google && google.accounts && google.accounts.id && google.accounts.id.disableAutoSelect(); } catch (e) {} }
 // Admin only: op = 'list' | 'save' | 'delete' | 'rekey'. The proxy checks that the caller's key belongs to an admin.
 export async function users(op, data) {
   if (!useProxy()) throw new Error('Role management needs the Apps Script proxy.');
