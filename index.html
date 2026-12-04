@@ -287,7 +287,7 @@ class Component extends DCLogic {
     window.addEventListener('keydown', this.onUndoKey);
     document.addEventListener('fullscreenchange', this.onFsChange);
     try {
-      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-03b'), import('./gxcharts-v2.js?v=2026-12-01n')]);
+      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-04a'), import('./gxcharts-v2.js?v=2026-12-01n')]);
       this.D = D; this.charts = C.makeCharts(React); this.PAL = C.PALETTE;
       D.setSheetUrl(this.props.sheetUrl);
       if (D.onCsvProgress) this.offCsv = D.onCsvProgress(ev => this.onCsvBatch(ev));
@@ -913,8 +913,8 @@ class Component extends DCLogic {
     const data = this.state.data.map;
     if (!el || !data) return;
     this._gSent = null;
-    import('./gxmap.js?v=2026-12-01l').then(M => { this.GM = M; return M.createMap(el, data, { detail: cid => this.D.loadCustomerDetail(cid) }); })
-      .then(api => { if (this.mapEl !== el) { api.destroy(); return; } this.mapApi = api; this.routeFit = null; this._admFit = null; this.syncMap(); this.syncGrid(); this.syncTrack(); this.syncAdmin(); this._planSent = undefined; this.syncPlan(); this.forceUpdate(); })
+    import('./gxmap.js?v=2026-12-04a').then(M => { this.GM = M; return M.createMap(el, data, { detail: cid => this.D.loadCustomerDetail(cid) }); })
+      .then(api => { if (this.mapEl !== el) { api.destroy(); return; } this.mapApi = api; this.routeFit = null; this._admFit = null; this.syncMap(); this.syncGrid(); this.syncTrack(); this.syncAdmin(); this._planSent = undefined; this.syncPlan(); this.forceUpdate(); if (this._afterMap) { const f = this._afterMap; this._afterMap = null; setTimeout(f, 400); } })
       .catch(e => { el.textContent = e.message; });
   };
 
@@ -1596,15 +1596,19 @@ class Component extends DCLogic {
   ensureDispatch() {
     if (this.DSPS || this.dspLoading) return;
     this.dspLoading = true;
-    Promise.all([import('./gxdispatch.js?v=2026-12-03b'), import('./gxmap.js?v=2026-12-01l')]).then(([X, M]) => {
+    Promise.all([import('./gxdispatch.js?v=2026-12-04a'), import('./gxmap.js?v=2026-12-04a')]).then(([X, M]) => {
       this.GM = this.GM || M;
       const mk = type => {
         const d = X.createDispatch({ React, map: M, type, palette: Component.TEAM_PAL, onChange: () => this.setState(s => ({ dspTick: s.dspTick + 1 })) });
         d.detail = cid => this.D.loadCustomerDetail(cid);   // customer lookup for "why is this WO not in IDS"
         if (this.D && this.D.gxTechNames) d.techSrc = () => this.D.gxTechNames();   // technicians for Teams & crew
         if (this.D && this.D.woLookup) d.lookup = q => this.D.woLookup(q);   // search in GX One
-        d.onLocate = i => { if (this.mapApi) this.mapApi.focus(i); if (this.mapFrameEl) this.mapFrameEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
-        d.onPan = (lat, lng) => { if (this.mapApi && this.mapApi.panTo) this.mapApi.panTo(lat, lng, 16); if (this.mapFrameEl) this.mapFrameEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+        // Locate: on the Board layout there is no map on the screen, so it switches to Side by side (or Map) first.
+        d.onLocate = i => this.showOnMap(api => api.focus(i));
+        d.onPan = (lat, lng) => this.showOnMap(api => api.panTo && api.panTo(lat, lng, 17));
+        d.onLocateTech = dv => this.showOnMap(api => api.focusTech ? api.focusTech(dv.id, dv.lat, dv.lng) : api.panTo(dv.lat, dv.lng, 17));
+        // Download the board as Excel / CSV (gxexport.js).
+        d.onExport = (kind, data) => import('./gxexport.js?v=2026-12-04a').then(X => X.download(kind, data)).catch(err => alert('Download failed: ' + ((err && err.message) || err)));
         // One shared plan for everyone, kept by the Apps Script proxy.
         if (this.D && this.D.idsGet) d.api = { get: (t, since) => this.D.idsGet(t, since), post: b => this.D.idsPost(b), team: this.D.idsTeamPost ? b => this.D.idsTeamPost(b) : null, eta: b => this.D.etaPost ? this.D.etaPost(b) : Promise.resolve(null), sched: b => this.D.schedPost ? this.D.schedPost(b) : Promise.resolve(null), hist: (t, b, q) => this.D.idsHistGet(t, b, q), histPost: b => this.D.idsHistPost(b) };
         d.user = (this.state.me && this.state.me.name) || '';
@@ -1657,6 +1661,12 @@ class Component extends DCLogic {
 
   /* IDS page layout: Board (work orders only), Map (large map) or Side by side (map stays put, the board scrolls).
      Only the arrangement of the cards changes; the planner itself is untouched. */
+  // Run fn(mapApi) on the IDS map, bringing the map on screen first when the Board layout hides it.
+  showOnMap(fn) {
+    const go = () => { if (!this.mapApi) return; try { fn(this.mapApi); } catch (err) {} if (this.mapFrameEl) this.mapFrameEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    if (this.idsPane() === 'board' && !this.state.mapFull) { this._afterMap = go; this.setIdsPane((this.state.w || 1400) >= 1100 ? 'split' : 'map'); return; }
+    go();
+  }
   idsPane() {
     if (this.state.idsPane) return this.state.idsPane;
     let p = null; try { p = localStorage.getItem('gx-ids-pane'); } catch (err) {}
@@ -1672,7 +1682,8 @@ class Component extends DCLogic {
     const sw = e('div', { key: 'idsPane', role: 'group', 'aria-label': 'IDS layout', style: { display: 'inline-flex', flexWrap: 'wrap', gap: 4, padding: 4, borderRadius: 999, background: 'var(--gx-sf2)', alignSelf: 'flex-start', marginBottom: 12 } },
       ...opts.map(([k, l]) => e('button', { key: k, type: 'button', onClick: () => this.setIdsPane(k), 'aria-pressed': pane === k,
         style: { height: 34, padding: '0 14px', border: 0, borderRadius: 999, cursor: 'pointer', font: "600 12.5px 'Inter',system-ui,sans-serif", background: pane === k ? '#F9C900' : 'transparent', color: pane === k ? '#0B0B0A' : 'var(--gx-ink)' } }, l)));
-    const top = { ...mapCard, body: e('div', { style: { display: 'flex', flexDirection: 'column' } }, sw, mapCard.body) };
+    const rb = pane === 'board' ? null : this.routeBar();
+    const top = { ...mapCard, body: e('div', { style: { display: 'flex', flexDirection: 'column' } }, sw, mapCard.body, rb) };
     if (pane === 'board') top.title = mapCard.title.replace(/ map$/, ' · filters & team setup');
     const rest = cards.filter(c => c !== mapCard && c !== board);
     let out;
@@ -1681,7 +1692,7 @@ class Component extends DCLogic {
       // children of the board body) must still appear on this screen, so they move under the map.
       const kids = board.body && board.body.props ? [].concat(board.body.props.children) : [];
       const pops = kids.slice(-3).filter(Boolean);
-      out = [{ ...top, body: e('div', { style: { display: 'flex', flexDirection: 'column' } }, sw, mapCard.body, ...pops) }, ...rest.filter(c => c.title !== 'Dispatcher change log')];
+      out = [{ ...top, body: e('div', { style: { display: 'flex', flexDirection: 'column' } }, sw, mapCard.body, rb, ...pops) }, ...rest.filter(c => c.title !== 'Dispatcher change log')];
     }
     else if (pane === 'board') out = [top, board, ...rest];
     else out = [wide ? { ...top, grid: { gridColumn: 'span 5', position: 'sticky', top: 76, alignSelf: 'start' } } : top, wide ? { ...board, grid: { gridColumn: 'span 7' } } : board, ...rest];
@@ -1810,7 +1821,7 @@ class Component extends DCLogic {
     if (this.track) { if (this.state.data.map) this.track.setMap(this.state.data.map); return; }
     if (this.trackLoading) return;
     this.trackLoading = true;
-    import('./gxtrack.js?v=2026-12-01l').then(TK => {
+    import('./gxtrack.js?v=2026-12-04a').then(TK => {
       const shared = !!(this.D && this.D.trackGet), admin = this.isAdmin();
       this.TK = TK; this.track = new TK.TrackStore(this.D, { wait: shared || !admin });
       this.track.subscribe(() => this.setState({ trkTick: Date.now() }));
@@ -1849,7 +1860,13 @@ class Component extends DCLogic {
     const T = this.track, api = this.mapApi, tr = this.state.trk;
     if (api && v === 'map') { if (this._trkOnMap !== false) { api.setTechs([], { colors: {}, sel: null, show: false, onClick: () => {} }); api.showRoute(null); api.setReplay(null); this._trkOnMap = false; } return; }
     this._trkOnMap = true;
-    if (T && api && this.isDsp(v)) { const devs = this.DSP && this.DSP.mapDevices ? this.DSP.mapDevices(T.devices) : T.devices; api.setTechs(devs, { colors: this.TK.STATE_COLORS, sel: null, show: devs.length > 0, onClick: () => {} }); return; }
+    // IDS: technicians of this IDS on the map; a click on one opens their movement history under the map (2026-12-04).
+    if (T && api && this.isDsp(v)) {
+      const devs = this.DSP && this.DSP.mapDevices ? this.DSP.mapDevices(T.devices) : T.devices;
+      api.setTechs(devs, { colors: this.TK.STATE_COLORS, sel: tr.sel, show: devs.length > 0, onClick: id => this.selectTech(id) });
+      this.syncRoute(T, api, tr);
+      return;
+    }
     if (!T || !api || v !== 'map') return;
     api.setTechs(T.devices, { colors: this.TK.STATE_COLORS, sel: tr.sel, show: tr.show, onClick: id => this.selectTech(id) });
     const dd = tr.sel != null ? T.dayData(tr.day) : null;
@@ -1859,6 +1876,49 @@ class Component extends DCLogic {
     this.routeFit = sig;
     api.showRoute({ key: sig + '|' + tk.points.length + '|' + tk.wos.length, points: tk.points, wos: tk.wos, radius: T.cfg.arriveM, colors: this.woColors(), fit });
     api.setReplay(tr.t != null ? this.TK.posAt(tk.points, tr.t) : null);
+  }
+
+  // The selected technician's path of the chosen day and, while replaying, where they were at that moment.
+  syncRoute(T, api, tr) {
+    const dd = tr.sel != null ? T.dayData(tr.day) : null;
+    const tk = dd && dd.techs && dd.techs.find(x => x.device.id === tr.sel);
+    if (!tk || !tk.points.length) { api.showRoute(null); api.setReplay(null); return; }
+    const sig = tr.sel + '|' + tr.day, fit = this.routeFit !== sig;
+    this.routeFit = sig;
+    api.showRoute({ key: sig + '|' + tk.points.length + '|' + tk.wos.length, points: tk.points, wos: tk.wos, radius: T.cfg.arriveM, colors: this.woColors(), fit });
+    api.setReplay(tr.t != null ? this.TK.posAt(tk.points, tr.t) : null);
+  }
+  stopPlay = () => { clearInterval(this.playTimer); const P = this.selPoints(); this.setTrk({ playing: false, t: P.length ? P[0].t : null }); };
+  // Movement history player under the IDS map: day, Play / Pause, Stop, speed and a slider to drag through the day.
+  routeBar() {
+    const T = this.track, tr = this.state.trk, e = React.createElement;
+    if (!T || tr.sel == null) return null;
+    const sans = "500 12.5px 'Inter',system-ui,sans-serif", mono = "500 12px 'JetBrains Mono',ui-monospace,monospace";
+    const dd = T.dayData(tr.day), tk = dd && dd.techs && dd.techs.find(x => x.device.id === tr.sel);
+    const dev = T.devices.find(d => d.id === tr.sel) || (tk && tk.device) || {};
+    const P = tk ? tk.points : [], t0 = P.length ? P[0].t : 0, t1 = P.length ? P[P.length - 1].t : 1, tv = tr.t == null ? t1 : tr.t;
+    const ctl = { height: 32, padding: '0 12px', border: '1px solid var(--gx-ln)', borderRadius: 999, background: 'var(--gx-sf)', color: 'var(--gx-ink)', font: sans, cursor: 'pointer', whiteSpace: 'nowrap' };
+    const dis = !P.length;
+    const icon = d => e('svg', { width: 14, height: 14, viewBox: '0 0 24 24', 'aria-hidden': 'true', style: { display: 'block' } }, e('path', { d, fill: 'currentColor' }));
+    const msg = !dd ? 'Loading the movement history…' : dd.error ? dd.error : !P.length ? 'No positions saved for ' + (dev.name || 'this technician') + ' on ' + this.dayLabel(tr.day).toLowerCase() + '. History starts once track.gs LIVE29 runs on the proxy.' : null;
+    return e('div', { key: 'route', role: 'group', 'aria-label': 'Movement history', style: { display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10, padding: '10px 12px', border: '1px solid var(--gx-ln)', borderRadius: 14, background: 'var(--gx-sf2)' } },
+      e('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 } },
+        e('span', { style: { font: "600 13px 'Inter',system-ui,sans-serif", color: 'var(--gx-ink)', whiteSpace: 'nowrap' } }, 'Jejak ' + (dev.name || 'teknisi')),
+        e('select', { value: tr.day, 'aria-label': 'Day', onChange: ev => { clearInterval(this.playTimer); this.routeFit = null; this.setTrk({ day: +ev.target.value, t: null, playing: false }); }, style: { ...ctl, padding: '0 8px' } },
+          [0, 1, 2, 3, 4, 5, 6].map(o => e('option', { key: o, value: o }, this.dayLabel(o)))),
+        e('button', { type: 'button', disabled: dis, onClick: this.togglePlay, 'aria-label': tr.playing ? 'Pause' : 'Play', style: { ...ctl, display: 'inline-flex', alignItems: 'center', gap: 6, background: dis ? 'var(--gx-sf)' : '#F9C900', color: '#0B0B0A', borderColor: dis ? 'var(--gx-ln)' : '#F9C900', opacity: dis ? 0.5 : 1, fontWeight: 600 } },
+          icon(tr.playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M7 4v16l13-8z'), tr.playing ? 'Pause' : 'Play'),
+        e('button', { type: 'button', disabled: dis, onClick: this.stopPlay, 'aria-label': 'Stop', style: { ...ctl, display: 'inline-flex', alignItems: 'center', gap: 6, opacity: dis ? 0.5 : 1 } }, icon('M6 6h12v12H6z'), 'Stop'),
+        e('select', { value: tr.speed, 'aria-label': 'Replay speed', onChange: ev => this.setTrk({ speed: +ev.target.value }), style: { ...ctl, padding: '0 8px' } },
+          [60, 180, 600, 1800].map(v => e('option', { key: v, value: v }, v + '×'))),
+        tk && P.length ? e('span', { style: { font: sans, color: 'var(--gx-mut)', whiteSpace: 'nowrap' } }, tk.km.toFixed(1) + ' km · ' + this.dur(tk.movingMs) + ' bergerak · ' + P.length + ' titik') : null,
+        e('button', { type: 'button', onClick: () => { this.selectTech(null); }, style: { ...ctl, marginLeft: 'auto', color: 'var(--gx-mut)' } }, 'Tutup')),
+      msg ? e('span', { style: { font: sans, color: dd && dd.error ? 'var(--gx-bad)' : 'var(--gx-mut)' } }, msg) :
+      e('div', { style: { display: 'flex', alignItems: 'center', gap: 10 } },
+        e('span', { style: { font: mono, color: 'var(--gx-mut)' } }, this.clock(t0)),
+        e('input', { type: 'range', min: t0, max: t1, step: 15000, value: tv, 'aria-label': 'Time of day', onChange: ev => { clearInterval(this.playTimer); this.setTrk({ t: +ev.target.value, playing: false }); }, style: { flex: '1 1 auto', minWidth: 120, accentColor: '#F9C900', cursor: 'pointer' } }),
+        e('span', { style: { font: mono, color: 'var(--gx-mut)' } }, this.clock(t1)),
+        e('span', { style: { font: "600 13px 'JetBrains Mono',ui-monospace,monospace", color: 'var(--gx-ink)', minWidth: 48, textAlign: 'right' } }, this.clock(tv))));
   }
 
   woColors() { return { WWR: '#D9480F', WCM: '#3B82D6', WCA: '#2E7D4F' }; }

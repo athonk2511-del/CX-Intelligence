@@ -1,4 +1,4 @@
-// VERSI: LIVE28 (2026-12-03)
+// VERSI: LIVE29 (2026-12-04)
 // GlobalXtreme BI — IDS (Intelligence Dispatch System). One instance per work-order type: WWR and WCM run as separate pages.
 // Grid first: open jobs (latest WO per CID, still open) are grouped into fixed grid cells. A busy cell (more than gridMin WO)
 // gets its own anchor team, busy cells ranked by their total job score, then as many teams as it needs. A share of the teams
@@ -859,7 +859,13 @@ class Dispatch {
     const works = t => t < P.teams.length && (P.teams[t].length > 0 || !((P.tx || [])[t] || {}).auto);
     return (list || []).map(d => ({ d, t: this.teamOfDevice(d) }))
       .filter(v => (demo || (v.t >= 0 && works(v.t)) || (d => d.src === 'gxone' && gets(d))(v.d)) && (v.t < 0 || !this.ui.hidden.has(v.t)))
-      .map(v => v.t < 0 ? v.d : { ...v.d, tag: this.tn(v.t), fill: this.pal[v.t % this.pal.length] });
+      .map(v => v.t < 0 ? v.d : { ...v.d, tag: this.tn(v.t), fill: this.pal[v.t % this.pal.length], alarm: this.alarmOf(v.t, v.d) });
+  }
+  // An open technician alarm of team t (2026-12-04): red siren on the map until its cause ends. Not for an offline tracker.
+  alarmOf(t, d) {
+    if (!d || d.state === 'offline' || t < 0) return null;
+    const a = this.idleRecs(this.today()).map(r => r.a).filter(a => a.team === t && !a.endAt && (a.type === 'stop' || a.type === 'long' || a.type === 'hub')).pop();
+    return a ? this.tn(t) + ': ' + (IDLE_T[a.type] || a.type) + (a.ackAt ? ' (sudah ditangani)' : '') : null;
   }
 
   /* ---------- shared plan (Apps Script) ----------
@@ -3272,6 +3278,7 @@ class Dispatch {
       T = this.calc(P, B);
       this.schedPublish(P, T, J);
     }
+    this._ctx.T = T; this._ctx.kind = kind;   // what the board shows: used by the Excel / CSV download
     this.ensureRoutes(P, B);
     const G = this._cells = this.cellStats(P, B);
     const pal = this.pal, col = n => pal[n % pal.length];
@@ -3424,7 +3431,7 @@ class Dispatch {
         body: e('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
           this.dayBar(e, NX),
           ...(kind === 'today' || (kind === 'next' && NX) ? [
-          e('div', { key: 'sb', style: { display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 } }, this.searchBox(e, P, T, pill), this.layoutToggle(e)),
+          e('div', { key: 'sb', style: { display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 } }, this.searchBox(e, P, T, pill), e('div', { key: 'tools', style: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' } }, this.exportBtns(e), this.layoutToggle(e))),
           this.newBox(e, P, T),
           this.heldBox(e, P),
           P.day ? null : this.idleBox(e),
@@ -4010,6 +4017,88 @@ class Dispatch {
     return e('div', { role: 'group', 'aria-label': 'Board layout', style: { display: 'inline-flex', border: '1px solid #747775', borderRadius: 999, overflow: 'hidden', flex: 'none' } },
       seg('list', 'List layout', LIST, true), seg('board', 'Board layout', GRID, false));
   }
+  /* ---------- Locate team (2026-12-04) ----------
+     Shows where the team's technician is now: the team's tracker (GX One tracker or Traccar) on the map. */
+  teamLocBtn(e, P, n) {
+    if (P && P.day) return null;   // tomorrow: nobody is on the road for that plan yet
+    const dv = this.trackerOf(n), ok = !!(dv && dv.lat != null && isFinite(dv.lat));
+    const age = ok && dv.last ? Math.max(0, Math.round((Date.now() - dv.last) / 60000)) : null;
+    const tip = !this.devs() ? 'Live tracking is not on for this screen' : !dv ? 'No technician of this team sends a position' : !ok ? dv.name + ' has no position yet'
+      : dv.name + ' · position ' + (age == null ? '' : age < 1 ? 'just now' : age + ' min ago') + (dv.state ? ' · ' + dv.state : '');
+    return e('button', { key: 'tloc', type: 'button', disabled: !ok, title: tip, 'aria-label': 'Locate ' + this.tn(n) + ' on the map',
+      onClick: () => { if (ok && this.onLocateTech) this.onLocateTech(dv); },
+      style: { display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 9px', border: '1px solid ' + (ok ? C.ink : C.line), borderRadius: 999, background: ok ? C.white : C.bg, color: ok ? C.ink : C.muted,
+        font: "600 11px 'Inter',system-ui,sans-serif", cursor: ok ? 'pointer' : 'not-allowed', whiteSpace: 'nowrap', opacity: ok ? 1 : 0.6 } },
+      e('span', { 'aria-hidden': 'true', style: { width: 8, height: 8, borderRadius: '50%', background: !ok ? '#9A9A95' : dv.state === 'online' ? '#2E7D4F' : dv.state === 'stale' ? '#D09A1C' : '#9A9A95' } }),
+      ok ? 'Locate team' : 'No position');
+  }
+
+  /* ---------- download (2026-12-04) ----------
+     The plan on the board (today, tomorrow or a history day as shown) as tables for Excel / CSV: every work order with its
+     team, technicians, statuses, ETA, check-in and check-out; a summary per team; today's technician alarms; the change log. */
+  exportData() {
+    const x = this._ctx || {}, P = x.P, T = x.T, J = this._J;
+    if (!P || !T || !J) return null;
+    const date = P.date || this.today(), branch = x.name || '', today = date === this.today();
+    const tm = v => v == null || !isFinite(v) ? '' : hm(v), gm = j => isFinite(j.lat) && isFinite(j.lng) ? 'https://www.google.com/maps?q=' + (+j.lat).toFixed(6) + ',' + (+j.lng).toFixed(6) : '';
+    const techs = n => this.techNames(n).map(v => linkOf(v).name).filter(Boolean).join(', ');
+    const gxSt = j => { const g = this.gxRep(j); return (g && g.st) || (j.prog ? 'In Progress' : j.pend ? 'Pending' : 'Open'); };
+    const woCols = ['Tanggal', 'Cabang', 'Tipe', 'Team', 'Teknisi GX One', 'Urutan', 'Nomor WO', 'CID', 'User ID', 'Pelanggan', 'Area', 'Pekerjaan', 'Kategori',
+      'Prioritas', 'Skor', 'Status WO (GX One)', 'Status pelanggan', 'Status teknisi', 'ETA', 'Perkiraan selesai', 'Check-in', 'Check-out', 'Lama di lokasi (menit)',
+      'Durasi rencana (menit)', 'Perjalanan (menit)', 'Jarak (km)', 'Alasan H+1', 'Catatan', 'Tiba (GX One)', 'Jarak teknisi ke titik WO saat tiba (m)', 'Latitude', 'Longitude', 'Google Maps'];
+    const arr = this._arr || {}, arrOf = j => arr[String(j.wo).toUpperCase()] || null;
+    const rowOf = (j, team, tech, pos, r) => {
+      const mt = this.st.meta[j.key] || {}, ci = today ? this.ciOf(j) : (mt.ci != null && mt.ciDay === date ? +mt.ci : null), co = today ? this.coOf(j) : (mt.co != null && mt.coDay === date ? +mt.co : null);
+      const note = String(mt.note || '');
+      return [date, branch, this.type, team, tech, pos, j.wo, j.cid, j.uid || '', j.name || '', j.area || '', j.prob || '', j.cat || '', j.tier || '', Math.round(this.score(j)), gxSt(j),
+        CONF[mt.conf || 'none'] || '', STAT[mt.stat || 'none'] || '', r ? tm(r.arr) : '', r ? tm(r.end) : '', tm(ci), tm(co), ci != null && co != null ? Math.max(0, Math.round(co - ci)) : '',
+        Math.round(this.dur(j)), r ? r.hop : '', r ? Math.round(r.d * 10) / 10 : '', team === 'H+1' ? ({ internal: 'Internal', customer: 'Permintaan pelanggan', pending: 'Pending', manual: 'Ditambah manual' }[P.why[j.key]] || 'Internal') : '',
+        note, arrOf(j) && arrOf(j)[0] ? new Date(arrOf(j)[0]).toTimeString().slice(0, 5) : '', arrOf(j) && arrOf(j)[1] != null ? arrOf(j)[1] : '', isFinite(j.lat) ? +(+j.lat).toFixed(6) : '', isFinite(j.lng) ? +(+j.lng).toFixed(6) : '', gm(j)];
+    };
+    const wo = [], sum = [];
+    T.forEach((t, n) => {
+      const team = this.tn(n), tech = techs(n);
+      t.rows.forEach((r, k) => wo.push(rowOf(r.j, team, tech, k + 1, r)));
+      const js = t.rows.map(r => r.j), ci = js.filter(j => (this.st.meta[j.key] || {}).stat === 'checkin' || (this.st.meta[j.key] || {}).stat === 'checkout').length;
+      const co = js.filter(j => (this.st.meta[j.key] || {}).stat === 'checkout' || (today && this.coOf(j) != null)).length;
+      const dv = this.trackerOf(n);
+      if (t.ids.length || tech) sum.push([date, branch, this.type, team, tech, t.ids.length, ci, co, t.ids.length - co, Math.round(t.work), t.trav, Math.round(t.dist * 10) / 10, tm(this.tstart(n)), tm(this.tend(n)), t.ids.length ? tm(t.finish) : '',
+        dv ? dv.name : '', dv && dv.state ? dv.state : '']);
+    });
+    P.next.forEach(k => { const j = J.by.get(k); if (j) wo.push(rowOf(j, 'H+1', '', '', null)); });
+    (J.cx || []).forEach(j => wo.push(rowOf(j, 'Cancelled', '', '', null)));
+    const alarms = this.idleRecs(date).map(({ a }) => [date, branch, a.tn || this.tn(a.team), IDLE_T[a.type] || a.type, a.at ? new Date(a.at).toTimeString().slice(0, 5) : '', a.wo || '', a.dev || '',
+      a.ackAt ? new Date(a.ackAt).toTimeString().slice(0, 5) : '', a.by || '', a.agent || '', a.reason || '', a.note || '', a.endAt ? new Date(a.endAt).toTimeString().slice(0, 5) : '', a.endWhy || '']);
+    // Coordinate check: how far the technician's phone was from the WO pin when GX One recorded the arrival. Far = the pin
+    // (service location in GX One) is probably not at the customer's house.
+    const chk = wo.filter(r => r[woCols.indexOf('Jarak teknisi ke titik WO saat tiba (m)')] !== '').map(r => {
+      const m = +r[woCols.indexOf('Jarak teknisi ke titik WO saat tiba (m)')];
+      return [r[6], r[7], r[8], r[9], r[3], r[woCols.indexOf('Tiba (GX One)')], m, m <= 50 ? 'Cocok' : m <= 150 ? 'Agak jauh, cek' : 'Titik WO kemungkinan melenceng',
+        r[woCols.indexOf('Latitude')], r[woCols.indexOf('Longitude')], r[woCols.indexOf('Google Maps')]];
+    }).sort((a, b) => b[6] - a[6]);
+    const day0 = new Date(date + 'T00:00:00').getTime();
+    const log = (this.st.log || []).filter(l => l.at >= day0 && l.at < day0 + 864e5)
+      .map(l => [new Date(l.at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }), l.by || '', l.msg || '']);
+    return {
+      file: 'IDS ' + this.type + ' ' + (branch || 'semua') + ' ' + date,
+      sheets: [
+        { name: 'Work orders', cols: woCols, rows: wo, widths: { 'Pelanggan': 26, 'Nomor WO': 22, 'Teknisi GX One': 30, 'Google Maps': 44, 'Catatan': 30, 'Area': 22 } },
+        { name: 'Per team', cols: ['Tanggal', 'Cabang', 'Tipe', 'Team', 'Teknisi GX One', 'Jumlah WO', 'Sudah check-in', 'Sudah check-out', 'Belum selesai', 'Jam kerja (menit)', 'Perjalanan (menit)', 'Jarak (km)', 'Shift mulai', 'Shift selesai', 'Perkiraan selesai', 'Tracker', 'Status tracker'], rows: sum, widths: { 'Teknisi GX One': 30, 'Tracker': 24 } },
+        { name: 'Cek koordinat', cols: ['Nomor WO', 'CID', 'User ID', 'Pelanggan', 'Team', 'Tiba (GX One)', 'Jarak teknisi ke titik WO (m)', 'Penilaian', 'Latitude', 'Longitude', 'Google Maps'], rows: chk, widths: { 'Pelanggan': 26, 'Nomor WO': 22, 'Penilaian': 30, 'Google Maps': 44 } },
+        { name: 'Alarm teknisi', cols: ['Tanggal', 'Cabang', 'Team', 'Jenis alarm', 'Mulai', 'WO', 'Teknisi', 'Ditangani', 'Oleh', 'Yang menelepon', 'Alasan', 'Catatan', 'Selesai sendiri', 'Sebab selesai'], rows: alarms, widths: { 'Catatan': 30, 'Alasan': 24 } },
+        { name: 'Log perubahan', cols: ['Waktu', 'Oleh', 'Perubahan'], rows: log, widths: { 'Perubahan': 100 } },
+      ],
+    };
+  }
+  exportBtns(e) {
+    if (!this.onExport) return null;
+    const b = (k, label, title) => e('button', { key: k, type: 'button', title, onClick: () => this.onExport(k, this.exportData()),
+      style: { display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', border: '1px solid ' + C.line, borderRadius: 999, background: C.white, color: C.ink, font: "600 12px 'Inter',system-ui,sans-serif", cursor: 'pointer', whiteSpace: 'nowrap' } },
+      e('span', { 'aria-hidden': 'true' }, '\u2193'), label);
+    return e('div', { key: 'exp', role: 'group', 'aria-label': 'Download report', style: { display: 'inline-flex', gap: 6, flex: 'none' } },
+      b('xlsx', 'Excel', 'Download the board as an Excel file: work orders, per team, technician alarms, change log'), b('csv', 'CSV', 'Download the work orders on the board as CSV'));
+  }
+
   // One table: a section per team (header with hub, shift, tracker and totals), one row per job in route order, H+1 last.
   listView(e, P, T, B, pill, col) {
     const J = this._J, ro = this.readOnly, th = { padding: '6px 6px', font: "600 10.5px 'JetBrains Mono',ui-monospace,monospace", letterSpacing: '0.06em', textTransform: 'uppercase', color: C.muted, textAlign: 'left', borderBottom: '1px solid ' + C.line, whiteSpace: 'nowrap', background: C.paper, position: 'sticky', top: 0, zIndex: 1 };
@@ -4031,6 +4120,7 @@ class Dispatch {
       section(n, this.nameInput(e, n), col(n), [
         pill(t.ids.length ? t.ids.length + ' jobs' : 'Idle', t.ids.length ? 'good' : null, 'pj'),
         t.ids.length ? e('span', { key: 'tt', style: { font: MONO, color: t.finish > this.tend(n) ? C.warn : C.muted } }, nf1(t.work / 60) + ' h work · ' + t.trav + ' min drive · ' + nf1(t.dist) + ' km · done ' + hm(t.finish)) : null,
+        this.teamLocBtn(e, P, n),
         e('div', { key: 'br', style: { flexBasis: '100%', display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' } }, this.techHead(e, P, n), this.baseRow(e, P, n, home), this.evRow(e, P, n))], t.rows.length);
       if (!t.rows.length) rows.push(e('tr', { key: 'e' + n }, e('td', { colSpan: heads.length, style: { padding: '8px', font: SANS, color: C.muted } }, ro ? 'No jobs' : 'No jobs. Drag a job onto the team header, or use Move to.')));
       rows.push(...this.holdCards(e, P, n, heads.length));
@@ -4098,7 +4188,7 @@ class Dispatch {
       const span = Math.max(60, this.tend(n) - this.tstart(n));
       const home = P.home[n] ? this.M.cellLabel(P.home[n]) : null;
       const est = t.rows.filter(r => !r.road).length;
-      cols.push(this.column(e, n, this.nameInput(e, n), col(n), [this.techHead(e, P, n), this.baseRow(e, P, n, home), this.evRow(e, P, n)].concat(t.ids.length ? [
+      cols.push(this.column(e, n, this.nameInput(e, n), col(n), [this.teamLocBtn(e, P, n), this.techHead(e, P, n), this.baseRow(e, P, n, home), this.evRow(e, P, n)].concat(t.ids.length ? [
         e('div', { key: 'bar', style: { display: 'flex', height: 6, borderRadius: 2, overflow: 'hidden', background: C.soft }, title: 'Dark = on-site work, yellow = travel' },
           e('div', { style: { width: Math.min(100, t.work / span * 100) + '%', background: C.ink } }),
           e('div', { style: { width: Math.max(0, Math.min(100 - t.work / span * 100, t.trav / span * 100)) + '%', background: C.acc } })),

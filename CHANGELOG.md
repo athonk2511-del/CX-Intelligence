@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-04 (IDS: Locate, laporan Excel/CSV, riwayat jejak teknisi, ikon teknisi)
+
+### Fixed
+
+- Tombol **Locate** di board list WO tidak melakukan apa-apa saat tampilan **Board** (tidak ada peta). Sekarang tampilan pindah ke **Side by side** (layar lebar) atau **Map**, lalu peta zoom ke titik WO dan membuka popupnya.
+
+### Added
+
+- Tombol **Locate team** di kepala tiap team (board dan list): zoom ke posisi teknisi GX One saat ini dengan cincin kuning. Abu-abu "No position" kalau team belum punya teknisi atau posisinya belum ada.
+- Tombol **↓ Excel** dan **↓ CSV** di board IDS. Excel berisi sheet Work orders (semua WO termasuk H+1 dan Cancelled: team, teknisi, status WO, status teknisi, check-in, check-out, lama di lokasi, ETA, jarak, link Google Maps), Per team, Cek koordinat, Alarm teknisi, Log perubahan. CSV berisi sheet Work orders. Modul baru `gxexport.js`.
+- Sheet **Cek koordinat**: jarak teknisi ke titik WO saat GX One mencatat tiba. Di atas 150 m ditandai "Titik WO kemungkinan melenceng".
+- Popup WO di peta: koordinat dan link **Buka di Google Maps**.
+- **Riwayat jejak teknisi**: klik teknisi di peta IDS. Di bawah peta muncul pilihan hari (7 hari), Play, Pause, Stop, kecepatan dan slider jam. Proxy (track.gs LIVE29) menyimpan titik posisi ke spreadsheet IDS History, sheet "Trail yyyy-MM-dd", 35 hari.
+- Ikon teknisi: berdenyut saat online, abu-abu transparan saat offline, sirene merah berkedip saat ada alarm "berhenti lama", "lama di WO" atau "di kantor" (dari pengaturan alarm IDS).
+- gxdata.js, gxdispatch.js, gxmap.js, gxtrack.js LIVE29, import `?v=2026-12-04a`. Tes: `tests/export.test.mjs`.
+
+### Catatan
+
+- OpenStreetMap dan Google Maps memakai sistem koordinat yang sama (WGS84), jadi tidak ada geseran peta. Kalau teknisi berhenti jauh dari titik WO, biasanya titik service location di GX One yang salah. Pakai sheet Cek koordinat dan link Google Maps untuk membetulkannya di GX One.
+
 ## 2026-12-03 b (Login satu pintu dengan email)
 
 ### Changed

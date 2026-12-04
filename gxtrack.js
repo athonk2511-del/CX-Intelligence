@@ -1,4 +1,4 @@
-// VERSI: LIVE17 (2026-12-01)
+// VERSI: LIVE29 (2026-12-04)
 // GlobalXtreme BI — field technician tracking. Reads a Traccar server (REST + WebSocket)
 // or, in demo mode, simulates technicians driving to real customer locations.
 const KEY = 'gx.traccar.v1';
@@ -310,6 +310,18 @@ export class TrackStore {
     const matched = techs.reduce((s, t) => s + t.wos.length, 0);
     return { from, to, techs, woTotal: wos.length, unmatched: wos.length - matched };
   }
+  // Movement history from the GX One tracker (2026-12-04): the positions the proxy wrote that day (track.gs LIVE29).
+  async gxDay(off) {
+    const from = dayStart(off), to = off ? from + 86400e3 - 1 : Date.now(), d = new Date(from), p2 = n => String(n).padStart(2, '0');
+    const day = d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+    const tr = await this.D.gxTrail(day);
+    const techs = (tr.techs || []).map(x => ({
+      device: this.devices.find(v => v.uniqueId === x.emp) || { id: 'gx:' + x.emp, uniqueId: x.emp, name: x.name, src: 'gxone' },
+      points: x.pts.filter(q => q[0] >= from && q[0] <= to).map(q => ({ t: q[0], lat: q[1], lng: q[2], speed: q[3] == null ? 0 : q[3] })),
+      wos: [],
+    }));
+    return { from, to, techs, woTotal: 0, unmatched: 0, gx: true };
+  }
   analyze(v) {
     const R = this.cfg.arriveM;
     v.techs.forEach(t => {
@@ -351,9 +363,10 @@ export class TrackStore {
   dayData(off) {
     const c = this.cache.get(off), ttl = this.demo ? 4000 : 120000;
     const stale = !c || (off === 0 && Date.now() - c.at > ttl);
-    if (stale && !this.pending.has(off) && (this.demo || this.rawDev.size)) {
+    const gx = this.cfg.mode === 'gxone' && !!this.D.gxTrail;
+    if (stale && !this.pending.has(off) && (this.demo || this.rawDev.size || gx)) {
       this.pending.add(off);
-      (this.demo ? Promise.resolve().then(() => this.demo.day(off, this.devices)) : this.realDay(off))
+      (this.demo ? Promise.resolve().then(() => this.demo.day(off, this.devices)) : gx ? this.gxDay(off) : this.realDay(off))
         .then(v => { this.cache.set(off, { at: Date.now(), v: this.analyze(v) }); })
         .catch(e => { this.cache.set(off, { at: Date.now(), v: { error: this.netMsg(e) } }); })
         .finally(() => { this.pending.delete(off); this.emit(); });

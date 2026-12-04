@@ -1,4 +1,4 @@
-// VERSI: LIVE28 (2026-12-03)
+// VERSI: LIVE29 (2026-12-04)
 // GlobalXtreme BI — Google Sheets data layer.
 // Pushes aggregation into Google's Visualization Query API so the dashboard
 // stays fast as the source sheet grows to a full year of rows.
@@ -2088,6 +2088,17 @@ export async function gxTrackGet() {
   let j = null; try { j = JSON.parse(await res.text()); } catch (e) {}
   if (!j || !j.gxtrack) throw new Error(j && j.error ? (j.error === 'UNAUTHORIZED' ? 'this access key may not read the tracker' : j.error) : 'the proxy did not answer');
   return j.gxtrack;
+}
+// Movement history of the GX One tracker (track.gs LIVE29): { day, techs: [{ emp, name, pts: [[time, lat, lng, speed]] }] }.
+export async function gxTrail(day, emp) {
+  const k = readKey(); if (!useProxy() || !k) throw new Error('not connected to the proxy');
+  const res = await fetch(`${PROXY_URL}?action=gxtrack&trail=${encodeURIComponent(day)}${emp ? '&emp=' + encodeURIComponent(emp) : ''}&key=${encodeURIComponent(k)}`);
+  let j = null; try { j = JSON.parse(await res.text()); } catch (e) {}
+  const g = j && j.gxtrack;
+  if (!g) throw new Error(j && j.error ? (j.error === 'UNAUTHORIZED' ? 'this account may not read the tracker' : j.error) : 'the proxy did not answer');
+  if (g.on === false) throw new Error('the GX One tracker is switched off on the proxy');
+  if (!g.trail) throw new Error(g.problem || 'Movement history needs track.gs LIVE29 on the proxy (paste it and deploy a new version).');
+  return g.trail;
 }
 // Technicians to choose from in Teams & crew: [{ id, name, office }], without positions.
 export async function gxTechNames() {

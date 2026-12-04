@@ -64,3 +64,10 @@ Nama dengan kurang dari 3 huruf, nama yang cocok ke beberapa orang, dan teknisi 
 - Hanya berlaku kalau `GX_TRACK_SOURCE` = `gxone`.
 
 Endpoint `arrivals` (menjawab 404 pada 30 November) dan `settings` belum dipakai; `gxTrackTest` memeriksa isinya.
+
+## Riwayat jejak (track.gs LIVE29)
+
+- track.gs LIVE29 menyimpan posisi teknisi ke spreadsheet **IDS History** (butuh history.gs) di sheet "Trail yyyy-MM-dd". Titik disimpan kalau teknisi pindah lebih dari 25 m atau tiap 5 menit. Sheet lebih dari 35 hari dihapus otomatis.
+- Titik hanya tercatat saat ada layar IDS yang terbuka. Supaya tercatat terus sepanjang hari: Apps Script → **Triggers** (ikon jam) → **Add trigger** → fungsi `gxTrailTick` → **Time-driven** → **Minutes timer** → **Every minute** → Save.
+- Di dashboard: klik ikon teknisi di peta IDS untuk membuka jejak, lalu pakai Play, Pause, Stop atau tarik slider.
+

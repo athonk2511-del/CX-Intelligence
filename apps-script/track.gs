@@ -1,4 +1,4 @@
-/* VERSI: LIVE17 (2026-12-01) */
+/* VERSI: LIVE29 (2026-12-04) */
 /* CX Intelligence — technician positions from the GX One tracker for the IDS, instead of Traccar.
  *
  * Add this file to the proxy project (+ → Script, name it "track"). It uses gxWoCall_ and GX_WO_TOKEN of wo.gs.
@@ -8,6 +8,12 @@
  *   GX_TRACK_SOURCE  gxone = IDS uses the GX One tracker. Empty = Traccar, as before.
  *   GX_TRACK_MAP     Optional JSON that overrides the field mapping, for example {"emp":"employee.code","time":"lastSeen"}
  *   GX_TRACK_QUERY   Optional query string added to the position list, for example "companyOfficeIds=1".
+ *
+ * Movement history (LIVE29): every new snapshot also appends the positions that changed (moved 25 m or more, or every
+ * 5 minutes while standing still) of the technicians the IDS follows, to the "IDS History" spreadsheet of history.gs, one
+ * sheet "Trail yyyy-MM-dd" per day, kept 35 days. GET ?action=gxtrack&trail=yyyy-MM-dd[&emp=<employee id>] reads them.
+ * Positions are written while at least one IDS or tracking screen is open; for a full day without open screens, add a
+ * time-driven trigger on gxTrailTick (Triggers → Add trigger → gxTrailTick → Time-driven → Every minute).
  */
 const GX_TRK = '/technician-trackings';
 const GX_TRK_TTL = 25;             // seconds one snapshot is shared by every screen
@@ -163,6 +169,13 @@ function gxTrkGet_(user, p) {
     } catch (e) { return gxJson_({ gxtrack: { names: [], problem: String(e.message || e).slice(0, 300) } }); }
   }
   if (!gxTrkOn_()) return gxJson_({ gxtrack: { on: false } });
+  if (p && p.trail) return gxTrlGet_(p);
+  const r = gxTrkSnap_(), s = r.s, problem = r.problem;
+  return gxJson_({ gxtrack: { on: true, at: s ? s.at : 0, rows: s ? s.rows : null, arr: s && s.arr || {}, problem: problem || null } });
+}
+
+// The shared tracker snapshot: from the cache, or read again from GX One when older than GX_TRK_TTL seconds.
+function gxTrkSnap_() {
   const c = CacheService.getScriptCache();
   let s = null, problem = c.get('gxtrk_err') || '';
   try { s = JSON.parse(c.get('gxtrk') || 'null'); } catch (e) {}
@@ -182,10 +195,68 @@ function gxTrkGet_(user, p) {
         s.arr = st.a;
       } catch (e) { s.arr = {}; }
       c.put('gxtrk', JSON.stringify(s), 900);
+      try { gxTrlRecord_(s.rows); } catch (e) {}   // history never stops the live positions
     } catch (e) { problem = String(e.message || e).slice(0, 300); c.put('gxtrk_err', problem, 30); }
     finally { c.remove('gxtrk_busy'); }
   }
-  return gxJson_({ gxtrack: { on: true, at: s ? s.at : 0, rows: s ? s.rows : null, arr: s && s.arr || {}, problem: problem || null } });
+  return { s: s, problem: problem };
+}
+// For a time-driven trigger: keeps the snapshot (and so the movement history) going when no screen is open.
+function gxTrailTick() { if (gxTrkOn_()) gxTrkSnap_(); }
+
+/* ---------- movement history ---------- */
+const GX_TRL_KEEP = 35;            // days kept
+const GX_TRL_MOVE = 25;            // metres moved before a new point is written
+const GX_TRL_STILL = 5 * 60000;    // a point at least every 5 minutes while standing still
+const GX_TRL_HEAD = ['employeeId', 'name', 'lat', 'lng', 'time', 'speed'];
+function gxTrlDay_(t) { return Utilities.formatDate(new Date(t), 'Asia/Makassar', 'yyyy-MM-dd'); }
+function gxTrlM_(a, b, c, d) { const R = 6371000, r = Math.PI / 180, x = (d - b) * r * Math.cos((a + c) / 2 * r), y = (c - a) * r; return Math.sqrt(x * x + y * y) * R; }
+// The points of rows (tracker rows [emp, name, lat, lng, time ms, speed, ...]) worth writing, given the last written point of each
+// technician; updates last. Answers { 'yyyy-MM-dd': [[emp, name, lat, lng, time, speed], ...] }.
+function gxTrlPick_(rows, last) {
+  const add = {};
+  (rows || []).forEach(function (r) {
+    if (!r || r[2] == null || r[3] == null || !(r[4] > 0)) return;
+    const emp = String(r[0]), p = last[emp];
+    if (p && p[2] >= r[4]) return;
+    if (p && gxTrlM_(p[0], p[1], r[2], r[3]) < GX_TRL_MOVE && r[4] - p[2] < GX_TRL_STILL) return;
+    last[emp] = [r[2], r[3], r[4]];
+    const day = gxTrlDay_(r[4]);
+    (add[day] = add[day] || []).push([emp, String(r[1] || emp).slice(0, 60), Math.round(r[2] * 1e6) / 1e6, Math.round(r[3] * 1e6) / 1e6, r[4], r[5] == null ? '' : Math.round(r[5] * 10) / 10]);
+  });
+  return add;
+}
+function gxTrlSheet_(day, make) {
+  const ss = gxHistSS_(), name = 'Trail ' + day;
+  let sh = ss.getSheetByName(name);
+  if (sh || !make) return sh;
+  sh = ss.insertSheet(name); sh.appendRow(GX_TRL_HEAD); sh.setFrozenRows(1); sh.getRange('A:B').setNumberFormat('@');
+  const old = Utilities.formatDate(new Date(Date.now() - GX_TRL_KEEP * 864e5), 'Asia/Makassar', 'yyyy-MM-dd');
+  ss.getSheets().forEach(function (x) { const m = /^Trail (\d{4}-\d{2}-\d{2})$/.exec(x.getName()); if (m && m[1] < old) ss.deleteSheet(x); });
+  return sh;
+}
+function gxTrlRecord_(rows) {
+  if (typeof gxHistSS_ !== 'function') return;
+  const c = CacheService.getScriptCache();
+  let last = {}; try { last = JSON.parse(c.get('gxtrl_last') || '{}') || {}; } catch (e) {}
+  const add = gxTrlPick_(rows, last);
+  c.put('gxtrl_last', JSON.stringify(last), 21600);
+  Object.keys(add).forEach(function (day) { const sh = gxTrlSheet_(day, true); sh.getRange(sh.getLastRow() + 1, 1, add[day].length, GX_TRL_HEAD.length).setValues(add[day]); });
+}
+// GET ?action=gxtrack&trail=yyyy-MM-dd[&emp=id]: { gxtrack: { trail: { day, techs: [{ emp, name, pts: [[time, lat, lng, speed]] }] } } }
+function gxTrlGet_(p) {
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(p.trail)) ? String(p.trail) : '', emp = String(p.emp || '').trim().toLowerCase();
+  if (!day) return gxJson_({ gxtrack: { trail: null, problem: 'Bad date' } });
+  if (typeof gxHistSS_ !== 'function') return gxJson_({ gxtrack: { trail: null, problem: 'history.gs is not in the proxy project yet: movement history needs it.' } });
+  let sh = null; try { sh = gxTrlSheet_(day, false); } catch (e) { return gxJson_({ gxtrack: { trail: null, problem: String(e.message || e).slice(0, 200) } }); }
+  const by = {};
+  if (sh && sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, GX_TRL_HEAD.length).getValues().forEach(function (r) {
+    const id = String(r[0]); if (emp && id.toLowerCase() !== emp) return;
+    const t = by[id] || (by[id] = { emp: id, name: String(r[1] || id), pts: [] });
+    t.pts.push([+r[4], +r[2], +r[3], r[5] === '' ? null : +r[5]]);
+  });
+  const techs = Object.keys(by).map(function (k) { by[k].pts.sort(function (a, b) { return a[0] - b[0]; }); return by[k]; });
+  return gxJson_({ gxtrack: { trail: { day: day, techs: techs } } });
 }
 
 /* ---------- run by hand in the editor ----------

@@ -1,4 +1,4 @@
-// VERSI: LIVE17 (2026-12-01)
+// VERSI: LIVE29 (2026-12-04)
 // GlobalXtreme BI — customer map on OpenStreetMap tiles (Leaflet).
 // Points are painted on one canvas per redraw, so ~100k accounts stay fast.
 const LV = '1.9.4';
@@ -29,6 +29,27 @@ export function cellBounds(c, r, size) { const s = size * SEC; return [[latOf(Y0
 const colName = c => { let n = c + 1, out = ''; while (n > 0) { const m = (n - 1) % 26; out = String.fromCharCode(65 + m) + out; n = Math.floor((n - 1) / 26); } return out; };
 export function cellLabel(key) { const p = String(key).split(','); return colName(+p[0]) + '-' + (+p[1] + 1); }
 
+// Technician marker animations, added to the page once.
+function techCss() {
+  if (typeof document === 'undefined' || document.getElementById('gx-tech-css')) return;
+  const st = document.createElement('style'); st.id = 'gx-tech-css';
+  st.textContent = [
+    '.gx-tech{position:relative;width:22px;height:22px}',
+    '.gx-tech-dot{position:absolute;inset:0;box-sizing:border-box;border-radius:50%;border:2px solid;display:flex;align-items:center;justify-content:center;font:700 8.5px/1 Inter,system-ui,sans-serif;box-shadow:0 1px 3px rgba(0,0,0,.35)}',
+    '.gx-tech-on .gx-tech-dot{animation:gxBeat 1.4s ease-in-out infinite}',
+    '.gx-tech-wave{position:absolute;inset:-2px;border-radius:50%;border:2px solid var(--gx-ring);animation:gxWave 1.4s ease-out infinite;pointer-events:none}',
+    '@keyframes gxBeat{0%,40%,100%{transform:scale(1)}10%{transform:scale(1.22)}20%{transform:scale(1)}30%{transform:scale(1.14)}}',
+    '@keyframes gxWave{0%{transform:scale(.9);opacity:.85}70%,100%{transform:scale(2.1);opacity:0}}',
+    '.gx-siren{position:relative;width:34px;height:34px}',
+    '.gx-siren-core{position:absolute;inset:3px;border-radius:50%;background:#D9483B;border:2px solid #FFFFFF;box-sizing:border-box;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px #D9483B,0 2px 6px rgba(0,0,0,.45);animation:gxSiren .8s steps(1,end) infinite}',
+    '.gx-siren-ring{position:absolute;inset:0;border-radius:50%;background:rgba(217,72,59,.45);animation:gxWave 1s ease-out infinite}',
+    '@keyframes gxSiren{0%{background:#D9483B}50%{background:#7A1610}}',
+    '.gx-locate-ring{animation:gxLoc 1.2s ease-in-out 4}',
+    '@keyframes gxLoc{50%{stroke-opacity:.2}}',
+    '@media (prefers-reduced-motion:reduce){.gx-tech-on .gx-tech-dot,.gx-tech-wave,.gx-siren-core,.gx-siren-ring,.gx-locate-ring{animation:none}}',
+  ].join('\n');
+  document.head.appendChild(st);
+}
 export async function createMap(el, data, opts) {
   const L = await loadLeaflet();
   // The mouse wheel zooms at once again (2026-12-01): the IDS map now has its own view.
@@ -266,6 +287,12 @@ export async function createMap(el, data, opts) {
     const k = cellKey(data.lat[i], data.lng[i], G.size), t = G.teams[G.cells[k]];
     return row('Grid cell', esc(cellLabel(k))) + row('Work area', t ? '<span style="color:' + t.color + ';font-weight:600">' + esc(t.name) + '</span>' : 'Unassigned');
   }
+  // Coordinates and a link that opens the same point in Google Maps, to compare the pin with Google (2026-12-04).
+  function gmapRow(lat, lng) {
+    const ll = (+lat).toFixed(6) + ',' + (+lng).toFixed(6);
+    return '<div style="border-top:1px solid #DCDCD8;margin:4px 0 1px"></div><div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><span style="font:500 11px \'IBM Plex Mono\',monospace;color:#5F5F5B">' + ll +
+      '</span><a href="https://www.google.com/maps?q=' + ll + '" target="_blank" rel="noopener noreferrer" style="color:#1F5FBF;font-weight:600;white-space:nowrap">Buka di Google Maps ↗</a></div>';
+  }
   function openAt(i) {
     const st = data.statuses[data.status[i]], pr = data.products[data.product[i]];
     const row = (k, v) => '<div style="display:flex;justify-content:space-between;gap:16px"><span style="color:#5F5F5B">' + k + '</span><span style="text-align:right">' + v + '</span></div>';
@@ -276,7 +303,7 @@ export async function createMap(el, data, opts) {
       + row('Latest WO', esc(w.wo)) + row('WO date', w.t ? new Date(w.t).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—') + (w.n > 1 ? row('Wiredown WOs', esc(w.n)) : '') : '';
     const wrap = h => '<div style="font:400 12px \'IBM Plex Sans\',system-ui,sans-serif;color:#1F1F1D;min-width:220px;display:flex;flex-direction:column;gap:3px">' + h + '</div>';
     const popup = L.popup({ maxWidth: 320 }).setLatLng([data.lat[i], data.lng[i]])
-      .setContent(wrap(head + esc(data.name[i] || 'Customer') + '</div>' + base + row('Plan', esc(data.variant[i] || '—')) + row('Area', esc(data.area[i] || '—')) + gridRows(i) + wdRows)).openOn(map);
+      .setContent(wrap(head + esc(data.name[i] || 'Customer') + '</div>' + base + row('Plan', esc(data.variant[i] || '—')) + row('Area', esc(data.area[i] || '—')) + gridRows(i) + wdRows + gmapRow(data.lat[i], data.lng[i]))).openOn(map);
     return popup;
   }
   let ring = null;
@@ -285,10 +312,20 @@ export async function createMap(el, data, opts) {
   const planLayer = L.layerGroup().addTo(map); let planKey = null;
   const initials = n => String(n || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
   // A tracker of an IDS team is filled with the team colour. Names and phone details are in the tooltip only.
-  const techIcon = (d, sel, colors) => L.divIcon({
-    className: '', iconSize: [22, 22], iconAnchor: [11, 11],
-    html: '<div style="width:22px;height:22px;box-sizing:border-box;border-radius:50%;border:2px solid ' + colors[d.state] + ';background:' + (sel ? '#1F1F1D' : d.fill || '#FFFFFF') + ';color:' + (sel || d.fill ? '#FFFFFF' : '#1F1F1D') + ';display:flex;align-items:center;justify-content:center;font:700 8.5px/1 \'Inter\',system-ui,sans-serif;box-shadow:0 1px 3px rgba(0,0,0,.35)">' + esc(initials(d.name)) + '</div>',
-  });
+  // 2026-12-04: online = heartbeat pulse; stale = still, a little faded; offline = grey and see-through; an open technician
+  // alarm (stopped too long at a WO, or away from any WO during working hours) = red flashing siren.
+  techCss();
+  const SIREN = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#FFFFFF" d="M12 5a6 6 0 0 0-6 6v5h12v-5a6 6 0 0 0-6-6zm-8 13h16v3H4zM11 1h2v3h-2zM3.2 4.6l1.4-1.4 2.1 2.1-1.4 1.4zm14.1.7 2.1-2.1 1.4 1.4-2.1 2.1z"/><rect x="10.3" y="8" width="3.4" height="6" rx="1.2" fill="#D9483B"/></svg>';
+  const techIcon = (d, sel, colors) => {
+    if (d.alarm) return L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17],
+      html: '<div class="gx-siren" title="' + esc(d.alarm) + '"><span class="gx-siren-ring"></span><span class="gx-siren-core">' + SIREN + '</span></div>' });
+    const off = d.state === 'offline', stale = d.state === 'stale';
+    const ring = off ? '#9A9A95' : colors[d.state] || '#9A9A95', bg = off ? '#B8B8B3' : sel ? '#1F1F1D' : d.fill || '#FFFFFF', fg = off ? '#FFFFFF' : sel || d.fill ? '#FFFFFF' : '#1F1F1D';
+    return L.divIcon({ className: '', iconSize: [22, 22], iconAnchor: [11, 11],
+      html: '<div class="gx-tech' + (d.state === 'online' ? ' gx-tech-on' : '') + '" style="--gx-ring:' + ring + ';opacity:' + (off ? 0.45 : stale ? 0.85 : 1) + '">' +
+        (d.state === 'online' ? '<span class="gx-tech-wave"></span>' : '') +
+        '<span class="gx-tech-dot" style="border-color:' + ring + ';background:' + bg + ';color:' + fg + '">' + esc(initials(d.name)) + '</span></div>' });
+  };
   const ago = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 1 ? 'baru saja' : m < 60 ? m + ' menit lalu' : m < 1440 ? Math.floor(m / 60) + ' jam' + (m % 60 ? ' ' + m % 60 + ' menit' : '') + ' lalu' : Math.floor(m / 1440) + ' hari lalu'; };
   // Tooltip of a technician: name, team, battery and charger, phone, age of the position.
   const techTip = d => {
@@ -340,17 +377,17 @@ export async function createMap(el, data, opts) {
       list.forEach(d => {
         if (d.lat == null) return;
         seen.add(d.id);
-        const sel = o.sel === d.id, sig = d.state + '|' + sel + '|' + d.name + '|' + (d.fill || '');
+        const sel = o.sel === d.id, sig = d.state + '|' + sel + '|' + d.name + '|' + (d.fill || '') + '|' + (d.alarm || '');
         let mk = techMarkers.get(d.id);
         if (!mk) {
-          mk = L.marker([d.lat, d.lng], { icon: techIcon(d, sel, o.colors), zIndexOffset: sel ? 2000 : 1000 }).addTo(techLayer);
+          mk = L.marker([d.lat, d.lng], { icon: techIcon(d, sel, o.colors), zIndexOffset: d.alarm ? 3000 : sel ? 2000 : 1000 }).addTo(techLayer);
           mk.bindTooltip(techTip(d), { direction: 'top', offset: [0, -11] });
           mk.on('click', () => onTech && onTech(d.id));
           mk._sig = sig; techMarkers.set(d.id, mk);
         } else {
           mk.setLatLng([d.lat, d.lng]);
           const tip = techTip(d); if (mk._tip !== tip) { mk.setTooltipContent(tip); mk._tip = tip; }
-          if (mk._sig !== sig) { mk.setIcon(techIcon(d, sel, o.colors)); mk.setZIndexOffset(sel ? 2000 : 1000); mk._sig = sig; }
+          if (mk._sig !== sig) { mk.setIcon(techIcon(d, sel, o.colors)); mk.setZIndexOffset(d.alarm ? 3000 : sel ? 2000 : 1000); mk._sig = sig; }
         }
       });
       techMarkers.forEach((mk, id) => { if (!seen.has(id)) { techLayer.removeLayer(mk); techMarkers.delete(id); } });
@@ -437,6 +474,15 @@ export async function createMap(el, data, opts) {
       if (p.fit && all.length > 1) map.fitBounds(L.latLngBounds(all), { padding: [40, 40], maxZoom: 15 });
     },
     panTo(lat, lng, z) { map.setView([lat, lng], Math.max(map.getZoom(), z || 15)); },
+    // Locate team: centre on the technician and open their label; a ring marks the spot for a few seconds.
+    focusTech(id, lat, lng) {
+      const mk = techMarkers.get(id), ll = mk ? mk.getLatLng() : L.latLng(lat, lng);
+      map.setView(ll, Math.max(map.getZoom(), 17));
+      if (ring) ring.remove();
+      ring = L.circleMarker(ll, { radius: 20, color: '#F9C900', weight: 3, fill: false, interactive: false, className: 'gx-locate-ring' }).addTo(map);
+      const r0 = ring; setTimeout(() => { if (ring === r0) { ring.remove(); ring = null; } }, 6000);
+      if (mk) setTimeout(() => mk.openTooltip(), 350);
+    },
     resize() { map.invalidateSize(); },
     destroy() { map.remove(); },
   };
