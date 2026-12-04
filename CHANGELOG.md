@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-04 b (API jadwal IDS: id WO, startDate/endDate, konfirmasi pelanggan bahasa Inggris)
+
+### Changed
+
+- Setiap WO di API jadwal punya **`id`**: ID work order di GX One (contoh `127001-91d4f719-…`). wo.gs LIVE30 menyimpannya saat membaca daftar WO GX One.
+- **`startDate`** dan **`endDate`** (di luar dan di dalam blok `ids`): tanggal jadwal dan hari berikutnya (H+1), supaya pekerjaan yang mulai malam dan selesai lewat tengah malam tetap tampil di aplikasi teknisi. Tambahan `ids.startAt` dan `ids.endAt` (check-in/ETA dan check-out/perkiraan selesai).
+- Query `date` hari ini juga mengembalikan WO kemarin yang belum selesai (`ids.carriedOver: true`), kecuali WO itu sudah ada di jadwal hari ini.
+- **`customerConfirmation`** sekarang bahasa Inggris dan sama dengan pilihan di board IDS: `notContacted` Not contacted, `confirmed` Confirmed, `noAnswer` No answer, `rescheduleRequested` Asks to reschedule, `cancelled` Cancelled. Kode lama (`none`, `ok`, `noresp`, `resched`, `cancel`) tidak dipakai lagi.
+- schedule.gs LIVE30, wo.gs LIVE30, SCHEDULE_API.md, koleksi Postman. Tes: `tests/schedule_api.test.mjs`.
+
 ## 2026-12-04 (IDS: Locate, laporan Excel/CSV, riwayat jejak teknisi, ikon teknisi)
 
 ### Fixed

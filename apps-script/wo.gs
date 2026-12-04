@@ -1,4 +1,4 @@
-/* VERSI: LIVE16 (2026-12-01) */
+/* VERSI: LIVE30 (2026-12-04) */
 /* CX Intelligence — live work orders from GX One for the IDS.
  *
  * Add this file to the proxy project (Apps Script editor → + → Script, name it "wo"). See WO_LIVE_SETUP.md.
@@ -32,6 +32,7 @@ const GX_WO_MENUS = ['map', 'dispatch', 'dispatchWcm'];
 // Paths without a dot also match the snake_case / camelCase spelling of the same name.
 const GX_WO_PATHS = {
   wo: ['wo_number', 'workOrderNumber', 'number', 'workOrder.number'],
+  id: ['id', 'workOrderId', 'workOrder.id'],
   cid: ['cid', 'customer.cid', 'serviceLocation.cid', 'serviceLocation.circuitId', 'customerCid'],
   status: ['wo_status', 'workOrderStatus', 'status', 'statusName'],
   created: ['wo_created_at', 'createdAt', 'woCreated'],
@@ -487,6 +488,27 @@ function gxWoSave_(h, rows) {
   c.putAll(m, 21600);
   c.put('gxwo_h', JSON.stringify(h), 21600);
 }
+// GX One's own id of each work order ("127001-91d4…"), by WO number, for the IDS schedule API (schedule.gs). Kept in the script
+// cache next to the rows; the rows themselves keep their columns.
+function gxWoIdSave_(raw, map) {
+  const ids = {};
+  raw.forEach(function (o) {
+    const wo = gxWoPick_(o, 'wo', map).toUpperCase(), id = gxWoPick_(o, 'id', map);
+    if (/^[A-Z]{3}-/.test(wo) && id && id.length <= 80) ids[wo] = id;
+  });
+  const c = CacheService.getScriptCache(), s = JSON.stringify(ids), n = Math.ceil(s.length / GX_WO_CHUNK), m = {};
+  for (let i = 0; i < n; i++) m['gxwoid_' + i] = s.slice(i * GX_WO_CHUNK, (i + 1) * GX_WO_CHUNK);
+  m.gxwoid_n = String(n);
+  c.putAll(m, 21600);
+}
+function gxWoIds_() {
+  const c = CacheService.getScriptCache(), n = +(c.get('gxwoid_n') || 0);
+  if (!n) return {};
+  const ks = []; for (let i = 0; i < n; i++) ks.push('gxwoid_' + i);
+  const got = c.getAll(ks); let s = '';
+  for (let i = 0; i < n; i++) { if (got[ks[i]] == null) return {}; s += got[ks[i]]; }
+  try { return JSON.parse(s) || {}; } catch (e) { return {}; }
+}
 function gxWoRefresh_(old) {
   const at = Date.now(), since = gxWoSince_(), map = gxWoMap_(), all = gxWoReadOpen_(gxWoFetch_, map, GX_WO_BUDGET, since), nz = gxWoNormalize_(all.raw, map);
   const issues = all.issues.concat(nz.issues), P = PropertiesService.getScriptProperties();
@@ -500,6 +522,7 @@ function gxWoRefresh_(old) {
   if (!last || last.low || last.n.WWR !== nz.n.WWR || last.n.WCM !== nz.n.WCM) P.setProperty('GX_WO_LAST', JSON.stringify({ n: nz.n }));
   const h = { at: at, since: since, hash: gxWoHash_(JSON.stringify(fix.rows)), counts: nz.n, pages: all.pages };
   gxWoSave_(h, fix.rows);
+  try { gxWoIdSave_(all.raw, map); } catch (e) {}
   h.rows = fix.rows;
   return h;
 }

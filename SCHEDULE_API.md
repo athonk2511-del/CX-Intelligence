@@ -15,7 +15,8 @@ Apps Script tidak bisa membaca header HTTP. Karena itu ada **gateway** kecil (Cl
 1. Upload isi zip ke GitHub seperti biasa.
 2. Apps Script proxy:
    - ganti isi file **roles** dengan `apps-script/roles.gs` (baris pertama `LIVE26`)
-   - ganti isi file **schedule** dengan `apps-script/schedule.gs` (baris pertama `LIVE26`; kalau belum ada: **+ → Script**, nama `schedule`)
+   - ganti isi file **schedule** dengan `apps-script/schedule.gs` (baris pertama `LIVE30`; kalau belum ada: **+ → Script**, nama `schedule`)
+   - ganti isi file **wo** dengan `apps-script/wo.gs` (baris pertama `LIVE30`): menyimpan `id` WO dari GX One
    - Cmd + S
 3. **Deploy → Manage deployments → Edit → New version → Deploy.** URL web app tetap sama.
 4. Pilih file **schedule**, fungsi **gxScheduleKey** → **Run**. Log menampilkan `GX_SCHEDULE_KEY`. Itu token untuk GX One.
@@ -55,7 +56,7 @@ curl --request GET '{{baseUrl}}/api/v1/work-orders/:woNumber' --header 'Authoriz
 
 | Parameter | Contoh | Arti |
 | --- | --- | --- |
-| `date` | `02/12/2026` atau `2026-12-02` | Tanggal jadwal. Default: hari ini (WITA) |
+| `date` | `02/12/2026` atau `2026-12-02` | Tanggal jadwal. Default: hari ini (WITA). WO kemarin yang belum selesai (check-out belum ada) ikut tampil dengan `ids.carriedOver: true` |
 | `typeCodes` | `WWR,WCM` | Jenis WO. Default: keduanya |
 | `companyOffice` | `Bali` | Cabang (cukup sebagian nama) |
 | `employeeId` | `GX0101` | Hanya rute team tempat teknisi ini terhubung, ditambah WO yang ditugaskan ke dia di GX One |
@@ -71,7 +72,7 @@ Contoh rute satu teknisi hari ini:
 curl --request GET '{{baseUrl}}/api/v1/work-orders?employeeId=GX0101' --header 'Authorization: {{ids_token}}'
 ```
 
-Urutan hasil: per jenis, per cabang, per team, lalu nomor urut. WO H+1 di akhir.
+Urutan hasil: per jenis, per cabang, per team, lalu nomor urut. WO H+1 di akhir, lalu WO kemarin yang belum selesai.
 
 ## 3. Bentuk jawaban
 
@@ -89,6 +90,7 @@ Urutan hasil: per jenis, per cabang, per team, lalu nomor urut. WO H+1 di akhir.
 
 ```json
 {
+  "id": "127001-91d4f719-0582-4d90-9a93-be36b60b65cf",
   "number": "WWR-11261835787801",
   "type": { "code": "WWR", "name": "Wiredown" },
   "status": { "name": "Open" },
@@ -99,6 +101,8 @@ Urutan hasil: per jenis, per cabang, per team, lalu nomor urut. WO H+1 di akhir.
   "companyOffice": { "name": "GlobalXtreme Bali" },
   "area": "Kerobokan Kelod",
   "date": "02/12/2026",
+  "startDate": "02/12/2026",
+  "endDate": "03/12/2026",
   "createdAt": "02/12/2026 07:12:00",
   "latitude": -8.6512,
   "longitude": 115.1634,
@@ -117,6 +121,11 @@ Urutan hasil: per jenis, per cabang, per team, lalu nomor urut. WO H+1 di akhir.
   ],
   "ids": {
     "date": "02/12/2026",
+    "startDate": "02/12/2026",
+    "endDate": "03/12/2026",
+    "startAt": "02/12/2026 10:31:00",
+    "endAt": "02/12/2026 11:16:00",
+    "carriedOver": false,
     "status": { "code": "scheduled", "name": "Terjadwal" },
     "sequence": 2,
     "totalStops": 7,
@@ -140,7 +149,7 @@ Urutan hasil: per jenis, per cabang, per team, lalu nomor urut. WO H+1 di akhir.
     "nextNumber": "WCM-11261835787900",
     "checkIn": null,
     "checkOut": null,
-    "customerConfirmation": { "code": "ok", "name": "Dikonfirmasi pelanggan" },
+    "customerConfirmation": { "code": "confirmed", "name": "Confirmed" },
     "dispatcherNote": { "text": "Bawa ONT cadangan", "by": "Andry", "at": "02/12/2026 08:00:00" },
     "teamMembersInGxOne": [ { "fullName": "Ahmad Basit", "employeeId": "GX0102" } ],
     "deferredReason": null,
@@ -157,13 +166,20 @@ Urutan hasil: per jenis, per cabang, per team, lalu nomor urut. WO H+1 di akhir.
 
 `number, type, status, report.status, priority, category, problem, companyOffice, area, date, createdAt, latitude, longitude, serviceLocation, technician`. Isinya sama dengan yang dibaca IDS dari GX One. Field GX One lain (alamat, kontak, catatan GX One) tidak ada di sini; GX One bisa menggabungkannya lewat `number`.
 
-Tambahan: `serviceLocation.userId` (user ID pelanggan) dan `technicians` (teknisi team IDS, urut sesuai team).
+Tambahan:
+
+- `id`: ID work order di GX One (contoh `127001-91d4f719-…`). `null` kalau proxy belum membaca WO itu dari GX One (misalnya cache proxy baru kosong); isi lagi setelah pembacaan GX One berikutnya.
+- `startDate`, `endDate`: rentang hari pengerjaan. `startDate` = tanggal jadwal IDS, `endDate` = hari berikutnya (H+1), supaya pekerjaan yang mulai malam dan selesai lewat tengah malam tetap tampil di aplikasi teknisi.
+- `serviceLocation.userId` (user ID pelanggan) dan `technicians` (teknisi team IDS, urut sesuai team).
 
 ### Blok `ids`
 
 | Field | Arti |
 | --- | --- |
 | `date` | Tanggal jadwal |
+| `startDate`, `endDate` | Sama dengan `startDate` dan `endDate` di luar blok: tanggal jadwal dan H+1 |
+| `startAt`, `endAt` | Jam mulai (check-in, atau ETA kalau belum check-in) dan jam selesai (check-out, atau perkiraan selesai). Bisa jatuh di tanggal `endDate` |
+| `carriedOver` | `true` = WO dari jadwal kemarin yang belum selesai (lewat tengah malam), ikut tampil di jadwal hari ini |
 | `status.code` | `scheduled` terjadwal · `late` lewat ETA belum check-in · `onway` dalam perjalanan · `onsite` di lokasi · `done` selesai · `mass` tertunda gangguan massal · `break` tertunda istirahat · `resched` pelanggan minta jadwal ulang · `next` ditunda H+1 · `cancel` dibatalkan di IDS |
 | `sequence`, `totalStops` | Urutan kunjungan dalam team, dan jumlah stop team itu |
 | `jobsBefore` | WO sebelum ini yang belum selesai |
@@ -174,7 +190,7 @@ Tambahan: `serviceLocation.userId` (user ID pelanggan) dan `technicians` (teknis
 | `travel` | Dari mana (WO sebelumnya atau hub), menit tempuh, km. `source: road` = rute jalan (OSRM), `estimate` = garis lurus × faktor jalan |
 | `previousNumber`, `nextNumber` | WO sebelum dan sesudahnya di rute |
 | `checkIn`, `checkOut` | Dari tracker atau GX One, mana yang lebih dulu |
-| `customerConfirmation` | `none`, `ok`, `noresp`, `resched`, `cancel` |
+| `customerConfirmation` | Sama dengan pilihan di board IDS: `notContacted` Not contacted · `confirmed` Confirmed · `noAnswer` No answer · `rescheduleRequested` Asks to reschedule · `cancelled` Cancelled. Begitu dispatcher mengganti pilihan di IDS, nilai ini ikut berubah pada snapshot berikutnya (biasanya beberapa detik, selama layar IDS terbuka) |
 | `dispatcherNote` | Catatan dispatcher di kartu WO |
 | `teamMembersInGxOne` | Anggota team yang tercatat di WO GX One |
 | `deferredReason` | Untuk H+1: `customer`, `pending`, `internal`, `manual` |

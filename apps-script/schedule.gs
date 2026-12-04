@@ -1,4 +1,4 @@
-/* VERSI: LIVE26 (2026-12-02) */
+/* VERSI: LIVE30 (2026-12-04) */
 /* CX Intelligence — IDS schedule API for GX One and the GX Technician app.
  *
  * Add this file to the proxy project (+ → Script, name it "schedule"). It needs roles.gs LIVE23. See SCHEDULE_API.md.
@@ -25,7 +25,11 @@ const GX_SCH_TYPES = { WWR: 'Wiredown', WCM: 'Maintenance' };
 const GX_SCH_PART = 90000;           // characters per cache entry
 const GX_SCH_FRESH_MIN = 30;         // today's snapshot older than this is marked fresh: false
 const GX_SCH_DAYS = 3;               // days kept in the Drive copy
-const GX_SCH_CONF = { none: 'Belum dihubungi', ok: 'Dikonfirmasi pelanggan', noresp: 'Pelanggan belum menjawab', resched: 'Pelanggan minta jadwal ulang', cancel: 'Dibatalkan' };
+// Customer confirmation, the same five choices as the dropdown on the IDS board: [API code, name].
+const GX_SCH_CONF = { none: ['notContacted', 'Not contacted'], ok: ['confirmed', 'Confirmed'], noresp: ['noAnswer', 'No answer'],
+  resched: ['rescheduleRequested', 'Asks to reschedule'], cancel: ['cancelled', 'Cancelled'] };
+// Still to be worked on: a row of yesterday with one of these statuses is shown on the next day too (work past midnight).
+const GX_SCH_OPEN = ['scheduled', 'late', 'onway', 'onsite', 'mass', 'break'];
 const GX_SCH_STATUS = {
   scheduled: 'Terjadwal', late: 'Terlambat dari ETA', onway: 'Dalam perjalanan', onsite: 'Di lokasi pelanggan', done: 'Selesai',
   mass: 'Tertunda: tim menangani gangguan massal', break: 'Tertunda: tim sedang istirahat', resched: 'Pelanggan minta jadwal ulang',
@@ -118,9 +122,10 @@ function gxSchedPost_(user, req) {
 /* ---------- GET: the schedule in the shape of the GX One work-order API ---------- */
 function gxSchTz_(branch) { return /malang|jakarta|jkt|surabaya/i.test(branch) ? ['Asia/Jakarta', 'WIB'] : ['Asia/Makassar', 'WITA']; }
 function gxSchFmt_(ms, tz, f) { return ms == null ? null : Utilities.formatDate(new Date(ms), tz, f || 'dd/MM/yyyy HH:mm:ss'); }
+function gxSchAdd_(iso, n) { const p = String(iso).split('-'), d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + n)); return d.toISOString().slice(0, 10); }
 function gxSchDay_(iso) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '')); return m ? m[3] + '/' + m[2] + '/' + m[1] : (iso || null); }
 // One schedule row (or an H+1 / cancelled row) as a GX One work order with an "ids" block.
-function gxSchItem_(type, branch, date, rec, r, now) {
+function gxSchItem_(type, branch, date, rec, r, now, woIds) {
   const tz = gxSchTz_(branch), T = (rec.snap.teams || [])[r.team] || null, f = ms => gxSchFmt_(ms, tz[0]), hmF = ms => gxSchFmt_(ms, tz[0], 'HH:mm');
   const fresh = date !== Utilities.formatDate(new Date(now), tz[0], 'yyyy-MM-dd') || now - (rec.at || 0) <= GX_SCH_FRESH_MIN * 60000;
   const techs = T ? T.tx.map(function (x, i) { return { employeeId: x[1] || null, fullName: x[0], primary: i === 0 }; }) : [];
@@ -128,7 +133,9 @@ function gxSchItem_(type, branch, date, rec, r, now) {
   const from = live ? Math.ceil(Math.max(r.eta, date === Utilities.formatDate(new Date(now), tz[0], 'yyyy-MM-dd') ? now : 0) / step) * step : null;
   const prev = r.prev ? (rec.snap.rows || []).filter(function (x) { return x.wo === r.prev; })[0] : null;
   const ll = (a, b) => a != null && b != null ? { latitude: a, longitude: b } : { latitude: null, longitude: null };
+  const conf = GX_SCH_CONF[r.conf] || GX_SCH_CONF.none, start = r.ci != null ? r.ci : r.eta, finish = r.co != null ? r.co : r.end;
   return {
+    id: (woIds && woIds[String(r.wo || '').toUpperCase()]) || null,
     number: r.wo,
     type: { code: type, name: GX_SCH_TYPES[type] },
     status: { name: r.gs || null },
@@ -139,6 +146,8 @@ function gxSchItem_(type, branch, date, rec, r, now) {
     companyOffice: { name: /^globalxtreme\b/i.test(branch) ? branch : 'GlobalXtreme ' + branch },
     area: r.area || null,
     date: r.dow ? gxSchDay_(r.dow) : null,
+    startDate: gxSchDay_(date),
+    endDate: gxSchDay_(gxSchAdd_(date, 1)),
     createdAt: r.t ? f(r.t) : null,
     latitude: r.lat, longitude: r.lng,
     serviceLocation: { circuitId: r.cid || null, userId: r.uid || null, holderName: r.nm || null, packageName: r.vari || null,
@@ -147,6 +156,11 @@ function gxSchItem_(type, branch, date, rec, r, now) {
     technicians: techs,
     ids: {
       date: gxSchDay_(date),
+      startDate: gxSchDay_(date),
+      endDate: gxSchDay_(gxSchAdd_(date, 1)),
+      startAt: start != null ? f(start) : null,
+      endAt: finish != null ? f(finish) : null,
+      carriedOver: false,
       status: { code: r.code, name: GX_SCH_STATUS[r.code] || r.code },
       sequence: r.seq != null ? r.seq : null,
       totalStops: r.of != null ? r.of : null,
@@ -165,7 +179,7 @@ function gxSchItem_(type, branch, date, rec, r, now) {
       nextNumber: r.next || null,
       checkIn: r.ci != null ? f(r.ci) : null,
       checkOut: r.co != null ? f(r.co) : null,
-      customerConfirmation: { code: r.conf || 'none', name: GX_SCH_CONF[r.conf] || GX_SCH_CONF.none },
+      customerConfirmation: { code: conf[0], name: conf[1] },
       dispatcherNote: r.note ? { text: r.note, by: r.nb || null, at: r.na ? f(r.na) : null } : null,
       teamMembersInGxOne: r.mates ? r.mates.split(',').map(function (x) { const p = x.split('|'); return { fullName: p[0].trim(), employeeId: (p[1] || '').trim() || null }; }) : [],
       deferredReason: r.code === 'next' ? r.why || null : null,
@@ -177,17 +191,31 @@ function gxSchItem_(type, branch, date, rec, r, now) {
     },
   };
 }
-// All work orders of the snapshots of one day, in route order.
+// All work orders of the snapshots of one day, in route order. Work orders of the day before that are not finished yet
+// (work that runs past midnight) follow, with ids.carriedOver: true, unless the day itself already has them.
 function gxSchAll_(date, now) {
-  const idx = gxSchIndex_(), out = [];
-  Object.keys(idx).sort().forEach(function (k) {
-    const p = k.split('|'); if (p[2] !== date) return;
-    const rec = gxSchLoad_(p[0], p[1], p[2]); if (!rec || !rec.snap) return;
-    const S = rec.snap;
-    (S.rows || []).slice().sort(function (a, b) { return a.team - b.team || a.seq - b.seq; }).forEach(function (r) { out.push(gxSchItem_(p[0], p[1], date, rec, r, now)); });
-    (S.next || []).forEach(function (r) { out.push(gxSchItem_(p[0], p[1], date, rec, r, now)); });
-    (S.cx || []).forEach(function (r) { out.push(gxSchItem_(p[0], p[1], date, rec, r, now)); });
-  });
+  const idx = gxSchIndex_(), out = [], seen = {}, prev = gxSchAdd_(date, -1);
+  const woIds = typeof gxWoIds_ === 'function' ? gxWoIds_() : {};
+  const day = function (d, carry) {
+    Object.keys(idx).sort().forEach(function (k) {
+      const p = k.split('|'); if (p[2] !== d) return;
+      const rec = gxSchLoad_(p[0], p[1], p[2]); if (!rec || !rec.snap) return;
+      const S = rec.snap, add = function (r) {
+        const key = p[0] + '|' + String(r.wo || '').toUpperCase();
+        if (carry && (seen[key] || GX_SCH_OPEN.indexOf(r.code) === -1 || r.co != null)) return;
+        seen[key] = true;
+        const x = gxSchItem_(p[0], p[1], d, rec, r, now, woIds);
+        if (carry) x.ids.carriedOver = true;
+        out.push(x);
+      };
+      (S.rows || []).slice().sort(function (a, b) { return a.team - b.team || a.seq - b.seq; }).forEach(add);
+      if (carry) return;
+      (S.next || []).forEach(add);
+      (S.cx || []).forEach(add);
+    });
+  };
+  day(date, false);
+  day(prev, true);
   return out;
 }
 function gxSchOut_(code, message, result, pagination) {

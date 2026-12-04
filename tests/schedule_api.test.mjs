@@ -9,6 +9,7 @@ const load = () => {
   const api = new Function('CacheService', 'PropertiesService', 'DriveApp', 'LockService', 'Utilities', 'Logger', 'USERS', 'NOWMS',
     'const Date0 = Date; Date = class extends Date0 { constructor(...a) { if (a.length) super(...a); else super(NOWMS); } static now() { return NOWMS; } };\n' +
     'function gxJson_(o) { return o; } function gxUser_(k) { return USERS[k] || null; } function gxIdsType_(t) { return t === "WCM" ? "WCM" : "WWR"; }\n' +
+    'function gxWoIds_() { return { "WWR-1": "127001-91d4f719-0582-4d90-9a93-be36b60b65cf" }; }\n' +
     'function gxIdsCanUse_(u, t) { return u.role === "admin" || (u.menus || []).indexOf(t === "WCM" ? "dispatchWcm" : "dispatch") !== -1; }\n' +
     readFile('apps-script/schedule.gs') + '\nreturn { gxSchedPost_, gxSchedApi_, gxSchedApiPost_, gxScheduleKey, gxScheduleTest, gxSchIndex_ };')(G.CacheService, G.PropertiesService, G.DriveApp, G.LockService, G.Utilities, G.Logger, users, NOW);
   return { G, api, users };
@@ -51,10 +52,15 @@ eq('ETA, window, finish, travel from the previous stop', [w2.ids.eta, w2.ids.eta
   ['02/12/2026 10:31:00', { from: '10:35', to: '12:35', timezone: 'WITA' }, '02/12/2026 11:16:00', 45, { from: { kind: 'workOrder', number: 'WWR-1', latitude: -8.65, longitude: 115.16 }, driveMinutes: 26, distanceKm: 8.2, source: 'estimate' }, 2, true, true]);
 const w1 = r.result[0];
 eq('first stop drives from the hub; check-in, check-out, note, GX One technician', [w1.ids.travel.from, w1.ids.travel.source, w1.ids.checkIn, w1.ids.checkOut, w1.ids.etaWindow, w1.ids.dispatcherNote, w1.technician, w1.ids.teamMembersInGxOne, w1.ids.customerConfirmation, w1.date, w1.ids.nextNumber],
-  [{ kind: 'hub', name: 'GlobalXtreme HQ', latitude: -8.66, longitude: 115.15 }, 'road', '02/12/2026 09:25:00', '02/12/2026 09:58:00', null, { text: 'Bawa ONT cadangan', by: 'Andry', at: '02/12/2026 08:00:00' }, { employeeId: 'GX0101', fullName: 'Awa Saputra' }, [{ fullName: 'Ahmad Basit', employeeId: 'GX0102' }], { code: 'ok', name: 'Dikonfirmasi pelanggan' }, '02/12/2026', 'WWR-2']);
+  [{ kind: 'hub', name: 'GlobalXtreme HQ', latitude: -8.66, longitude: 115.15 }, 'road', '02/12/2026 09:25:00', '02/12/2026 09:58:00', null, { text: 'Bawa ONT cadangan', by: 'Andry', at: '02/12/2026 08:00:00' }, { employeeId: 'GX0101', fullName: 'Awa Saputra' }, [{ fullName: 'Ahmad Basit', employeeId: 'GX0102' }], { code: 'confirmed', name: 'Confirmed' }, '02/12/2026', 'WWR-2']);
+eq('GX One id, start and end date (next day), start and end time', [w1.id, w2.id, w1.startDate, w1.endDate, w1.ids.startDate, w1.ids.endDate, w1.ids.startAt, w1.ids.endAt, w2.ids.startAt, w2.ids.endAt, w1.ids.carriedOver],
+  ['127001-91d4f719-0582-4d90-9a93-be36b60b65cf', null, '02/12/2026', '03/12/2026', '02/12/2026', '03/12/2026', '02/12/2026 09:25:00', '02/12/2026 09:58:00', '02/12/2026 10:31:00', '02/12/2026 11:16:00', false]);
+eq('end date over a month end', (() => { post('kd', { type: 'WWR', branch: 'GlobalXtreme Bali', date: '2026-12-31', snap }); const x = get({ key: K, date: '31/12/2026' }).result[0]; return [x.startDate, x.endDate]; })(), ['31/12/2026', '01/01/2027']);
+eq('confirmation names match the IDS dropdown', ['none', 'noresp', 'cancel'].map(c => { post('kd', { type: 'WWR', branch: 'GlobalXtreme Bali', date: '2026-12-30', snap: { ...snap, next: [], cx: [], rows: [{ ...snap.rows[1], conf: c }] } }); return get({ key: K, date: '30/12/2026' }).result[0].ids.customerConfirmation; }),
+  [{ code: 'notContacted', name: 'Not contacted' }, { code: 'noAnswer', name: 'No answer' }, { code: 'cancelled', name: 'Cancelled' }]);
 eq('navigation link', w1.ids.navigationUrl, 'https://www.google.com/maps/dir/?api=1&destination=-8.65,115.16');
 const w3 = r.result[2];
-eq('H+1 row', [w3.ids.status, w3.ids.sequence, w3.ids.team, w3.ids.travel, w3.ids.deferredReason, w3.ids.customerConfirmation.code], [{ code: 'next', name: 'Ditunda ke hari kerja berikutnya (H+1)' }, null, null, null, 'customer', 'resched']);
+eq('H+1 row', [w3.ids.status, w3.ids.sequence, w3.ids.team, w3.ids.travel, w3.ids.deferredReason, w3.ids.customerConfirmation.code], [{ code: 'next', name: 'Ditunda ke hari kerja berikutnya (H+1)' }, null, null, null, 'customer', 'rescheduleRequested']);
 eq('by technician', get({ key: K, employeeId: 'gx0102' }, 'work-orders').result.map(x => x.number), ['WWR-1', 'WWR-2']);
 eq('by technician: unknown', get({ key: K, employeeId: 'GX9' }, 'work-orders').pagination.total, 0);
 eq('by CID path (spaces ignored)', get({ key: K }, 'work-orders/cid/250130500').result.map(x => x.number), ['WWR-2']);
@@ -64,7 +70,9 @@ eq('action form', [get({ key: K, action: 'schedule', number: 'WWR-1' }).result.n
 eq('filters', [get({ key: K, typeCodes: 'WCM' }).pagination.total, get({ key: K, companyOffice: 'bali' }).pagination.total, get({ key: K, team: '1' }).pagination.total, get({ key: K, status: 'scheduled,next' }).pagination.total,
   get({ key: K, includeDeferred: 'false' }).pagination.total, get({ key: K, includeCancelled: 'true' }).pagination.total], [0, 3, 2, 2, 2, 4]);
 eq('paging', [get({ key: K, limit: '2', page: '2' }).result.map(x => x.number), get({ key: K, limit: '2' }).pagination], [['WWR-3'], { page: 1, limit: 2, total: 3, totalPage: 2 }]);
-eq('another day: empty', [get({ key: K, date: '03/12/2026' }).result, get({ key: K, date: '2026-12-02' }).pagination.total, get({ key: K, date: 'besok' }).status.code], [[], 3, 400]);
+eq('next day: only the unfinished stop of yesterday, marked carriedOver', [get({ key: K, date: '03/12/2026' }).result.map(x => [x.number, x.ids.carriedOver, x.startDate, x.endDate, x.ids.status.code]), get({ key: K, date: '04/12/2026' }).result, get({ key: K, date: '2026-12-02' }).pagination.total, get({ key: K, date: 'besok' }).status.code],
+  [[['WWR-2', true, '02/12/2026', '03/12/2026', 'scheduled']], [], 3, 400]);
+eq('next day: by WO number and by technician', [get({ key: K, date: '03/12/2026' }, 'work-orders/WWR-2').result.number, get({ key: K, date: '03/12/2026' }, 'work-orders/WWR-1').status.code, get({ key: K, date: '03/12/2026', employeeId: 'GX0101' }).pagination.total], ['WWR-2', 404, 1]);
 eq('Authorization value from the gateway, with or without Bearer', [get({ key: 'Bearer ' + K }).status.code, get({ key: ' ' + K + ' ' }).status.code, get({ key: 'Bearer x' }).status.code], [200, 200, 401]);
 eq('admin access key works too', get({ key: 'ka' }).status.code, 200);
 eq('dispatcher key does not', get({ key: 'kd' }).status.code, 401);
@@ -78,7 +86,7 @@ const L2 = (() => { const S = gasStub(NOW + 40 * 60000); [...G.cache].forEach(([
     'const Date0 = Date; Date = class extends Date0 { constructor(...a) { if (a.length) super(...a); else super(NOWMS); } static now() { return NOWMS; } };\nfunction gxJson_(o) { return o; } function gxUser_() { return null; }\n' +
     readFile('apps-script/schedule.gs') + '\nreturn { gxSchedApi_, gxSchedApiPost_ };')(S.CacheService, S.PropertiesService, S.DriveApp, S.LockService, S.Utilities, S.Logger, NOW + 40 * 60000); })();
 eq('stale today, tomorrow fine (Malang in WIB)', [L2.gxSchedApiPost_({ token: K, path: 'work-orders' }).result[1].ids.fresh, L2.gxSchedApiPost_({ token: K, path: 'work-orders', query: { date: '03/12/2026' } }).result.map(x => [x.number, x.ids.fresh, x.ids.eta, x.ids.etaWindow && x.ids.etaWindow.timezone])],
-  [false, [['WCM-1', true, '03/12/2026 08:20:00', 'WIB'], ['WCM-2', true, '03/12/2026 09:31:00', 'WIB']]]);
+  [false, [['WCM-1', true, '03/12/2026 08:20:00', 'WIB'], ['WCM-2', true, '03/12/2026 09:31:00', 'WIB'], ['WWR-2', false, '02/12/2026 10:31:00', 'WITA']]]);
 // Cleaning: long text is cut, odd values dropped.
 const big = post('ka', { type: 'WCM', branch: 'X', date: '2026-12-02', snap: { teams: [{ n: 1, name: 'x'.repeat(500), tx: 'nope' }], rows: [{ wo: 'W'.repeat(99), lat: 'abc', team: 0, seq: 1, fl: ['y'.repeat(999)] }], next: 'x', cx: null } });
 eq('cleaned', big.sched.rows, 1);
@@ -95,4 +103,15 @@ const gw = body => R.doPost({ postData: { contents: JSON.stringify(body) } });
 eq('roles.gs: POST from the gateway reaches the API', [gw({ action: 'schedule', token: K, path: 'work-orders', query: {} }).pagination.total, gw({ action: 'schedule', token: 'x', path: 'work-orders' }).status.code,
   gw({ action: 'schedule', token: K, path: 'work-orders/WWR-2', query: {} }).result.number, gw({ action: 'schedule', token: K, path: 'work-orders', query: { key: 'kd', typeCodes: 'WCM' } }).pagination.total], [get({ key: K }).pagination.total, 401, 'WWR-2', get({ key: K, typeCodes: 'WCM' }).pagination.total]);
 eq('roles.gs: POST sched', R.doPost({ postData: { contents: JSON.stringify({ action: 'sched', key: 'kd', src: 'live', type: 'WWR', branch: 'B', date: '2026-12-02', snap }) } }).sched.ok, true);
-print((n - bad) + ' of ' + n + ' checks passed');
+// wo.gs keeps GX One's id of each work order for the schedule API.
+{
+  const S = gasStub(NOW);
+  const W = new Function('CacheService', 'PropertiesService', 'Utilities', 'Logger', readFile('apps-script/wo.gs') + '\nreturn { gxWoIdSave_, gxWoIds_, gxWoMap_: () => ({}) };')(S.CacheService, S.PropertiesService, S.Utilities, S.Logger);
+  eq('wo.gs: no ids yet', W.gxWoIds_(), {});
+  const raw = [{ id: '127001-91d4f719-0582-4d90-9a93-be36b60b65cf', number: 'wwr-1' }, { id: '127002-aaaa', workOrderNumber: 'WCM-7' }, { number: 'WWR-8' }, { id: 'x', number: 'bad' }];
+  for (let i = 0; i < 3000; i++) raw.push({ id: '13' + i + '-91d4f719-0582-4d90-9a93-be36b60b65cf', number: 'WWR-' + (100000 + i) });
+  W.gxWoIdSave_(raw, {});
+  const ids = W.gxWoIds_();
+  eq('wo.gs: ids by WO number, many cache parts', [ids['WWR-1'], ids['WCM-7'], ids['WWR-8'], ids.BAD, Object.keys(ids).length, +S.cache.get('gxwoid_n') > 1], ['127001-91d4f719-0582-4d90-9a93-be36b60b65cf', '127002-aaaa', undefined, undefined, 3002, true]);
+}
+print(n - bad + ' of ' + n + ' checks passed');
