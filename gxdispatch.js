@@ -1,4 +1,4 @@
-// VERSI: LIVE31 (2026-12-05)
+// VERSI: LIVE32 (2026-12-05)
 // GlobalXtreme BI — IDS (Intelligence Dispatch System). One instance per work-order type: WWR and WCM run as separate pages.
 // Grid first: open jobs (latest WO per CID, still open) are grouped into fixed grid cells. A busy cell (more than gridMin WO)
 // gets its own anchor team, busy cells ranked by their total job score, then as many teams as it needs. A share of the teams
@@ -873,7 +873,7 @@ class Dispatch {
     const works = t => t < P.teams.length && (P.teams[t].length > 0 || !((P.tx || [])[t] || {}).auto);
     return (list || []).map(d => ({ d, t: this.teamOfDevice(d) }))
       .filter(v => (demo || (v.t >= 0 && works(v.t)) || (d => d.src === 'gxone' && gets(d))(v.d)) && (v.t < 0 || !this.ui.hidden.has(v.t)))
-      .map(v => v.t < 0 ? v.d : { ...v.d, tag: this.tn(v.t), fill: this.pal[v.t % this.pal.length], alarm: this.alarmOf(v.t, v.d) });
+      .map(v => v.t < 0 ? v.d : { ...v.d, team: v.t, tag: this.tn(v.t), fill: this.pal[v.t % this.pal.length], alarm: this.alarmOf(v.t, v.d) });
   }
   // An open technician alarm of team t (2026-12-04): red siren on the map until its cause ends. Not for an offline tracker.
   alarmOf(t, d) {
@@ -4826,14 +4826,14 @@ class Dispatch {
         tip: [this.M.cellLabel(g.key) + ' · priority #' + g.rank, fmtN(g.jobs.length) + ' WO' + (g.vip ? ' · ' + g.vip + ' VIP (worked first)' : ''),
           g.ctr ? 'Busy cell (>' + cfg.gridMin + ' WO) · ' + nf1(g.cl.load / 60) + ' h · ' + g.need + ' team' + (g.need === 1 ? '' : 's') + ' needed · ' + dh(g.finish - cfg.start) : 'Neighbouring anchor team or floater', g.tms.length ? 'Assigned: ' + g.tms.map(n => this.tn(n)).join(', ') : 'No team assigned today'] })),
       base: { lat: x.B.lat, lng: x.B.lng, title: x.B.name }, bases: (this._BS || [x.B]).map(b => ({ lat: b.lat, lng: b.lng, title: b.name })),
-      teams: P.teams.map((ids, n) => this.ui.hidden.has(n) ? null : ({ color: this.pal[n % this.pal.length], label: this.tn(n), line: ids.length ? this.road.geo.get(this.routeKey(ids, this.tbase(P, n))) || null : null,
+      teams: P.teams.map((ids, n) => this.ui.hidden.has(n) ? null : ({ n, color: this.pal[n % this.pal.length], label: this.tn(n), line: ids.length ? this.road.geo.get(this.routeKey(ids, this.tbase(P, n))) || null : null,
         pts: ids.map(k2 => J.by.get(k2)).filter(j => j && !j.noLoc).map(j => ({ lat: j.lat, lng: j.lng, title: this.tn(n) + ' · ' + tip(j), mark: this.markOf(j) })) })).filter(t => t && t.pts.length),
       next: this.ui.hideNext ? [] : P.next.map(k2 => J.by.get(k2)).filter(j => j && !j.noLoc).map(j => ({ lat: j.lat, lng: j.lng, title: 'H+1 · ' + (P.why[j.key] === 'customer' ? 'customer request · ' : '') + tip(j) })),
       // Mass outages with a location: one marker per outage in the team colour, with its area radius.
       mass: P.teams.map((ids, n) => (((P.ev || {})[n]) || []).filter(x => x.type === 'mass' && x.lat != null).map(x => {
         const f = this.massAt(P, n, x), nowM = this.nowMin(), live = nowM < f.end;
         const st = !live ? 'done ' + hm(f.end) : x.ci != null ? 'handling since ' + hm(x.ci) + ' · until ' + hm(f.end) : nowM < f.at ? 'starts about ' + hm(f.at) : nowM < f.arr ? 'on the way · arrives about ' + hm(f.arr) : 'should be there, no arrival yet · until ' + hm(f.end);
-        return { lat: x.lat, lng: x.lng, live, r: +cfg.massM || 0, color: this.pal[n % this.pal.length],
+        return { team: n, lat: x.lat, lng: x.lng, live, r: +cfg.massM || 0, color: this.pal[n % this.pal.length],
           title: 'MASS OUTAGE · ' + this.tn(n) + (x.note ? ' · ' + x.note : '') + ' · ' + hm(f.at) + '–' + hm(f.end) + ' · ' + st };
       })).flat(),
     };

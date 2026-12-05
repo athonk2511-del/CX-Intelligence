@@ -1,4 +1,4 @@
-// VERSI: LIVE31 (2026-12-05)
+// VERSI: LIVE32 (2026-12-05)
 // GlobalXtreme BI — customer map on OpenStreetMap tiles (Leaflet).
 // Points are painted on one canvas per redraw, so ~100k accounts stay fast.
 const LV = '1.9.4';
@@ -281,7 +281,7 @@ export async function createMap(el, data, opts) {
   map.on('zoomend', () => { canvas.style.opacity = 1; });
   let raf = 0;
   map.on('mousemove', e => { if (G.edit || raf) return; raf = requestAnimationFrame(() => { raf = 0; el.style.cursor = hit(e.containerPoint) >= 0 ? 'pointer' : ''; }); });
-  map.on('click', e => { if (G.edit) return; const i = hit(e.containerPoint); if (i >= 0) { openAt(i); return; } if (adm && adm.onClick) { const a = adm.areas.find(x => adm.contains(x, e.latlng.lat, e.latlng.lng)); if (a) adm.onClick(a.code, e.latlng); } });
+  map.on('click', e => { if (G.edit) return; if (focus) setFocus(null); const i = hit(e.containerPoint); if (i >= 0) { openAt(i); return; } if (adm && adm.onClick) { const a = adm.areas.find(x => adm.contains(x, e.latlng.lat, e.latlng.lng)); if (a) adm.onClick(a.code, e.latlng); } });
   map.createPane('gxAdmin').style.zIndex = 350; map.getPane('gxAdmin').style.pointerEvents = 'none';
   let adm = null, admLayer = null, admKey = null;
   function drawAdmin(a) {
@@ -348,6 +348,42 @@ export async function createMap(el, data, opts) {
   const techLayer = L.layerGroup().addTo(map), routeLayer = L.layerGroup().addTo(map), techMarkers = new Map();
   let replayM = null, onTech = null, routeKey = null;
   const planLayer = L.layerGroup().addTo(map); let planKey = null;
+  // Focus (2026-12-05): a click on a technician or a WO pin keeps that team (technician, its WO and its route) clear and
+  // fades every other team, so you see where the team is and which WO it still has. Click it again, click an empty spot
+  // of the map or the x in the label to see everything again.
+  const DIM = 0.2;
+  let planItems = [], focus = null, focusCtl = null, techTeam = new Map();
+  const tagged = (ly, team, tech) => { planItems.push({ ly, team, tech }); return ly; };
+  const inFocus = it => !focus || (it.team != null && it.team === focus.team) || (it.tech != null && it.tech === focus.tech);
+  const fade = (ly, on) => {
+    if (ly.setOpacity) { ly.setOpacity(on ? 1 : DIM); return; }
+    if (ly.setStyle) {
+      if (!ly._gxBase) ly._gxBase = { opacity: ly.options.opacity, fillOpacity: ly.options.fillOpacity };
+      ly.setStyle(on ? ly._gxBase : { opacity: (ly._gxBase.opacity ?? 1) * DIM, fillOpacity: (ly._gxBase.fillOpacity ?? 0.2) * DIM });
+    }
+  };
+  const applyFocus = () => {
+    planItems.forEach(it => fade(it.ly, inFocus(it)));
+    techMarkers.forEach((mk, id) => fade(mk, inFocus({ team: techTeam.get(id), tech: id })));
+    if (focus && !focusCtl) {
+      focusCtl = L.control({ position: 'bottomleft' });
+      focusCtl.onAdd = () => {
+        const d = L.DomUtil.create('div', '');
+        d.style.cssText = 'display:flex;align-items:center;gap:8px;padding:5px 6px 5px 12px;background:#1F1F1D;color:#FFFFFF;border-radius:999px;font:600 12px \'IBM Plex Sans\',system-ui,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.35)';
+        L.DomEvent.disableClickPropagation(d);
+        d.addEventListener('click', ev => { if (ev.target.closest('[data-unfocus]')) setFocus(null); });
+        return d;
+      };
+      focusCtl.addTo(map);
+    }
+    if (!focus && focusCtl) { focusCtl.remove(); focusCtl = null; }
+    if (focus && focusCtl) focusCtl.getContainer().innerHTML = '<span style="width:10px;height:10px;border-radius:50%;background:' + esc(focus.color || '#F9C900') + ';border:1.5px solid #FFFFFF"></span><span>Fokus: ' + esc(focus.label) + '</span>' +
+      '<button type="button" data-unfocus aria-label="Show all teams again" title="Tampilkan semua lagi" style="width:24px;height:24px;border:0;border-radius:50%;background:#3A3A37;color:#FFFFFF;font:600 13px system-ui;cursor:pointer;line-height:24px;padding:0">✕</button>';
+  };
+  const setFocus = f => {
+    if (f && focus && f.team === focus.team && f.tech === focus.tech) f = null;   // the same click again: back to all
+    focus = f; applyFocus();
+  };
   const initials = n => String(n || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
   // A tracker of an IDS team is filled with the team colour. Names and phone details are in the tooltip only.
   // 2026-12-04: online = heartbeat pulse; stale = still, a little faded; offline = grey and see-through; an open technician
@@ -420,7 +456,7 @@ export async function createMap(el, data, opts) {
         if (!mk) {
           mk = L.marker([d.lat, d.lng], { icon: techIcon(d, sel, o.colors), zIndexOffset: d.alarm ? 3000 : sel ? 2000 : 1000 }).addTo(techLayer);
           mk.bindTooltip(techTip(d), { direction: 'top', offset: [0, -11] });
-          mk.on('click', () => onTech && onTech(d.id));
+          mk.on('click', () => { const dv = mk._gxDev || d; setFocus(dv.team != null ? { team: dv.team, label: dv.tag || dv.name, color: dv.fill } : { tech: dv.id, label: dv.name, color: '#F9C900' }); onTech && onTech(dv.id); });
           mk._sig = sig; techMarkers.set(d.id, mk);
         } else {
           mk.setLatLng([d.lat, d.lng]);
@@ -429,6 +465,8 @@ export async function createMap(el, data, opts) {
         }
       });
       techMarkers.forEach((mk, id) => { if (!seen.has(id)) { techLayer.removeLayer(mk); techMarkers.delete(id); } });
+      list.forEach(d => { const mk = techMarkers.get(d.id); if (mk) { mk._gxDev = d; techTeam.set(d.id, d.team); } });
+      if (focus) applyFocus();
     },
     showRoute(r) {
       const k = r ? r.key : null;
@@ -480,37 +518,44 @@ export async function createMap(el, data, opts) {
     setPlan(p) {
       const k = p ? p.key : null;
       if (k === planKey) return;
-      planKey = k; planLayer.clearLayers();
-      if (!p) return;
+      planKey = k; planLayer.clearLayers(); planItems = [];
+      if (!p) { if (focus) setFocus(null); return; }
       const BS = p.bases || [p.base], all = BS.map(b => [b.lat, b.lng]);
       p.cells.forEach(c => {
         const q = c.key.split(','), b = cellBounds(+q[0], +q[1], p.size);
-        L.rectangle(b, { color: c.color, weight: 1.2, opacity: 0.9 * Math.min(1, (p.cellA ?? 0.36) * 2.5), fillColor: c.color, fillOpacity: p.cellA ?? 0.36 })
-          .bindTooltip(c.tip.map(esc).join('<br>'), { sticky: true, direction: 'top' }).addTo(planLayer);
-        if (c.rank <= 40) L.marker([(b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2], { interactive: false, zIndexOffset: 400, icon: L.divIcon({ className: '', iconSize: [34, 16], iconAnchor: [17, 8],
-          html: '<div style="text-align:center;font:600 10.5px \'IBM Plex Mono\',ui-monospace,monospace;color:#FFFFFF;background:' + c.color + ';border:1px solid #FFFFFF;border-radius:3px;line-height:14px">#' + c.rank + '</div>' }) }).addTo(planLayer);
+        tagged(L.rectangle(b, { color: c.color, weight: 1.2, opacity: 0.9 * Math.min(1, (p.cellA ?? 0.36) * 2.5), fillColor: c.color, fillOpacity: p.cellA ?? 0.36 })
+          .bindTooltip(c.tip.map(esc).join('<br>'), { sticky: true, direction: 'top' }).addTo(planLayer), null);
+        if (c.rank <= 40) tagged(L.marker([(b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2], { interactive: false, zIndexOffset: 400, icon: L.divIcon({ className: '', iconSize: [34, 16], iconAnchor: [17, 8],
+          html: '<div style="text-align:center;font:600 10.5px \'IBM Plex Mono\',ui-monospace,monospace;color:#FFFFFF;background:' + c.color + ';border:1px solid #FFFFFF;border-radius:3px;line-height:14px">#' + c.rank + '</div>' }) }).addTo(planLayer), null);
       });
       p.teams.forEach(t => {
         const ll = t.line;
         if (ll) {
-          L.polyline(ll, { color: '#FFFFFF', weight: 6, opacity: 0.85 * (p.routeA ?? 1), interactive: false }).addTo(planLayer);
-          L.polyline(ll, { color: t.color, weight: 3, opacity: 0.95 * (p.routeA ?? 1), interactive: false }).addTo(planLayer);
+          tagged(L.polyline(ll, { color: '#FFFFFF', weight: 6, opacity: 0.85 * (p.routeA ?? 1), interactive: false }).addTo(planLayer), t.n);
+          tagged(L.polyline(ll, { color: t.color, weight: 3, opacity: 0.95 * (p.routeA ?? 1), interactive: false }).addTo(planLayer), t.n);
         }
-        t.pts.forEach((x, n) => { all.push([x.lat, x.lng]); L.marker([x.lat, x.lng], { icon: woIcon(n + 1, t.color, x.mark), zIndexOffset: x.mark === 'done' ? 500 : x.mark ? 650 : 600 }).bindTooltip(esc(x.title), { direction: 'top', offset: [0, -10] }).addTo(planLayer); });
+        t.pts.forEach((x, n) => {
+          all.push([x.lat, x.lng]);
+          const mk = L.marker([x.lat, x.lng], { icon: woIcon(n + 1, t.color, x.mark), zIndexOffset: x.mark === 'done' ? 500 : x.mark ? 650 : 600 }).bindTooltip(esc(x.title), { direction: 'top', offset: [0, -10] }).addTo(planLayer);
+          mk.on('click', () => setFocus({ team: t.n, label: t.label, color: t.color }));
+          tagged(mk, t.n);
+        });
       });
-      p.next.forEach(x => { all.push([x.lat, x.lng]); L.circleMarker([x.lat, x.lng], { radius: 6, color: '#D9480F', weight: 2.5, fillColor: '#FFFFFF', fillOpacity: 1 }).bindTooltip(esc(x.title), { direction: 'top' }).addTo(planLayer); });
+      p.next.forEach(x => { all.push([x.lat, x.lng]); tagged(L.circleMarker([x.lat, x.lng], { radius: 6, color: '#D9480F', weight: 2.5, fillColor: '#FFFFFF', fillOpacity: 1 }).bindTooltip(esc(x.title), { direction: 'top' }).addTo(planLayer), null); });
       // Mass outages: red warning marker ringed in the team colour, dashed circle = the area that checks the team in/out.
       (p.mass || []).forEach(o => {
         all.push([o.lat, o.lng]);
-        if (o.live && o.r > 0) L.circle([o.lat, o.lng], { radius: o.r, color: '#B42318', weight: 1.5, dashArray: '5 4', fillColor: '#B42318', fillOpacity: 0.08, interactive: false }).addTo(planLayer);
-        L.marker([o.lat, o.lng], { zIndexOffset: 900, icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15],
+        if (o.live && o.r > 0) tagged(L.circle([o.lat, o.lng], { radius: o.r, color: '#B42318', weight: 1.5, dashArray: '5 4', fillColor: '#B42318', fillOpacity: 0.08, interactive: false }).addTo(planLayer), o.team);
+        tagged(L.marker([o.lat, o.lng], { zIndexOffset: 900, icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15],
           html: '<div style="width:30px;height:30px;box-sizing:border-box;border-radius:50%;background:' + (o.live ? '#B42318' : '#9A9A95') + ';border:3px solid ' + o.color + ';box-shadow:0 0 0 2px #FFFFFF,0 1px 4px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;font:700 15px \'IBM Plex Sans\',system-ui,sans-serif;color:#FFFFFF;opacity:' + (o.live ? 1 : 0.7) + '">!</div>' }) })
-          .bindTooltip(esc(o.title), { direction: 'top', offset: [0, -14] }).addTo(planLayer);
+          .bindTooltip(esc(o.title), { direction: 'top', offset: [0, -14] }).addTo(planLayer), o.team);
       });
       BS.forEach(bb => L.marker([bb.lat, bb.lng], { zIndexOffset: 700, icon: L.divIcon({ className: '', iconSize: [16, 16], iconAnchor: [8, 8], html: '<div style="width:16px;height:16px;box-sizing:border-box;background:#1F1F1D;border:2px solid #E8B400;border-radius:2px"></div>' }) })
         .bindTooltip(esc(bb.title), { direction: 'top', offset: [0, -8] }).addTo(planLayer));
       if (p.fit && all.length > 1) map.fitBounds(L.latLngBounds(all), { padding: [40, 40], maxZoom: 15 });
+      if (focus) { if (focus.team != null && !p.teams.some(t => t.n === focus.team)) setFocus(null); else applyFocus(); }
     },
+    clearFocus() { if (focus) setFocus(null); },
     panTo(lat, lng, z) { map.setView([lat, lng], Math.max(map.getZoom(), z || 15)); },
     // Locate team: centre on the technician and open their label; a ring marks the spot for a few seconds.
     focusTech(id, lat, lng) {

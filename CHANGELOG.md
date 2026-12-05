@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-05 b (Peta IDS: mode fokus per team)
+
+### Added
+
+- Klik ikon teknisi atau salah satu pin WO di peta IDS: team itu (teknisi, WO-nya dan garis rutenya) tetap jelas, teknisi dan WO team lain dibuat transparan (20%). Label "Fokus: <team>" muncul di kiri bawah peta. Klik ikon/pin yang sama lagi, klik area kosong peta, atau tombol ✕ di label untuk menampilkan semua lagi. Klik teknisi tetap membuka riwayat jejaknya.
+- gxdispatch.js dan gxmap.js LIVE32, import `?v=2026-12-05b`.
+
 ## 2026-12-05 (Plus Code di kartu WO, layer peta Satellite dan Dark)
 
 ### Added
