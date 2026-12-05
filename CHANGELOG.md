@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-05 (Plus Code di kartu WO, layer peta Satellite dan Dark)
+
+### Added
+
+- **Plus Code** (alamat digital Google) di bawah CID pada kartu WO di board dan di tampilan list, contoh `85P8+9W Kerobokan Kelod, Bali`. Klik untuk melihat WO itu di peta. Kode lengkap (contoh `6P3Q85P8+9W`) ada di tooltip, di popup WO pada peta, dan di kolom **Plus Code** laporan Excel/CSV. Dihitung langsung dari koordinat WO (algoritma Open Location Code), tanpa memanggil Google.
+- Pilihan layer peta (tombol kiri atas, di bawah zoom): **Street (OSM)**, **Satellite** (foto satelit Esri dengan nama jalan dan tempat), **Dark / night** (peta OSM versi gelap). Pilihan tersimpan di browser.
+- Layer traffic belum ada: semua penyedia data lalu lintas (Google, TomTom, HERE) butuh API key berbayar.
+- gxdispatch.js dan gxmap.js LIVE31, import `?v=2026-12-05a`. Tes: `tests/pluscode.test.mjs`.
+
 ## 2026-12-04 b (API jadwal IDS: id WO, startDate/endDate, konfirmasi pelanggan bahasa Inggris)
 
 ### Changed

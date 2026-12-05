@@ -1,4 +1,4 @@
-// VERSI: LIVE29 (2026-12-04)
+// VERSI: LIVE31 (2026-12-05)
 // GlobalXtreme BI — IDS (Intelligence Dispatch System). One instance per work-order type: WWR and WCM run as separate pages.
 // Grid first: open jobs (latest WO per CID, still open) are grouped into fixed grid cells. A busy cell (more than gridMin WO)
 // gets its own anchor team, busy cells ranked by their total job score, then as many teams as it needs. A share of the teams
@@ -30,6 +30,20 @@ export const AGING = 200;
 // recognise it in the WO category / problem text (first match from the top wins). These are the defaults.
 export const LEVELS = { Critical: 500, High: 400, Medium: 300, Low: 100 };
 export const OTHER = 'Low/Unknown';
+// Plus Code (Open Location Code, the "digital address" of Google Maps) of a point, 10 digits: about 14 x 14 m.
+// Worked out here, no request to Google. short: without the first 4 digits, as Google shows it next to a place name.
+const OLC = '23456789CFGHJMPQRVWX';
+export function plusCode(lat, lng) {
+  if (lat == null || lng == null || lat === '' || lng === '') return null;
+  lat = +lat; lng = +lng;
+  if (!isFinite(lat) || !isFinite(lng) || (lat === 0 && lng === 0)) return null;
+  lat = Math.min(Math.max(lat, -90), 90); lng = ((lng + 180) % 360 + 360) % 360 - 180;
+  let a = Math.floor((lat + 90) * 8000 + 1e-9), b = Math.floor((lng + 180) * 8000 + 1e-9), s = '';
+  a = Math.min(a, 180 * 8000 - 1);
+  for (let i = 4; i >= 0; i--) { const p = Math.pow(20, i); s += OLC[Math.floor(a / p) % 20] + OLC[Math.floor(b / p) % 20]; }
+  const full = s.slice(0, 8) + '+' + s.slice(8);
+  return { full, short: full.slice(4) };
+}
 export const DEF_TYPES = [
   { name: 'Perbaikan Power', min: 180, lvl: 'High', s: 400, words: 'power, listrik, adaptor, adapter, psu' },
   { name: 'Pindah Jalur Kabel', min: 120, lvl: 'Medium', s: 300, words: 'pindah jalur, reroute, re-route, jalur kabel' },
@@ -3196,6 +3210,18 @@ class Dispatch {
         }),
         e('p', { style: { margin: 0, padding: '6px 10px', font: small, color: C.muted } }, 'Cancelled WO have no team, ETA or map pin, on every screen and on later days. They leave this list once the WO is closed in the source data.')) : null);
   }
+  // Plus Code line under the CID: "85P8+9W Kerobokan Kelod, Bali". A click shows the WO on the map.
+  plusLine(e, j, key) {
+    const pc = j.noLoc ? null : plusCode(j.lat, j.lng);
+    if (!pc) return null;
+    const place = [j.area, String((this._ctx && this._ctx.name) || '').replace(/^globalxtreme\s+/i, '')].filter(Boolean).join(', ');
+    const txt = pc.short + (place ? ' ' + place : '');
+    return e('button', { key: key || 'pc', type: 'button', 'data-plus': pc.full, onClick: ev => { ev.stopPropagation(); this.locate(j); },
+      title: 'Plus Code ' + pc.full + (place ? ' (' + txt + ')' : '') + '. Klik untuk melihat di peta.', 'aria-label': 'Plus Code ' + txt + ', show on the map',
+      style: { display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%', padding: 0, border: 0, background: 'none', color: URG.blue.c, font: MONO, textAlign: 'left', cursor: 'pointer', textDecoration: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: 2 } },
+      e('svg', { width: 11, height: 11, viewBox: '0 0 24 24', 'aria-hidden': 'true', style: { flex: '0 0 auto' } }, e('path', { fill: 'currentColor', d: 'M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z' })),
+      e('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, txt));
+  }
   locate(j) { if (j.noLoc) return; if (j.i < 0) { if (this.onPan) this.onPan(j.lat, j.lng); return; } if (this.onLocate) this.onLocate(j.i); }
   hasJobs(m, i) {
     this._has = this._has && this._has.m === m ? this._has : { m, v: {} };
@@ -4045,7 +4071,7 @@ class Dispatch {
     const gxSt = j => { const g = this.gxRep(j); return (g && g.st) || (j.prog ? 'In Progress' : j.pend ? 'Pending' : 'Open'); };
     const woCols = ['Tanggal', 'Cabang', 'Tipe', 'Team', 'Teknisi GX One', 'Urutan', 'Nomor WO', 'CID', 'User ID', 'Pelanggan', 'Area', 'Pekerjaan', 'Kategori',
       'Prioritas', 'Skor', 'Status WO (GX One)', 'Status pelanggan', 'Status teknisi', 'ETA', 'Perkiraan selesai', 'Check-in', 'Check-out', 'Lama di lokasi (menit)',
-      'Durasi rencana (menit)', 'Perjalanan (menit)', 'Jarak (km)', 'Alasan H+1', 'Catatan', 'Tiba (GX One)', 'Jarak teknisi ke titik WO saat tiba (m)', 'Latitude', 'Longitude', 'Google Maps'];
+      'Durasi rencana (menit)', 'Perjalanan (menit)', 'Jarak (km)', 'Alasan H+1', 'Catatan', 'Tiba (GX One)', 'Jarak teknisi ke titik WO saat tiba (m)', 'Latitude', 'Longitude', 'Plus Code', 'Google Maps'];
     const arr = this._arr || {}, arrOf = j => arr[String(j.wo).toUpperCase()] || null;
     const rowOf = (j, team, tech, pos, r) => {
       const mt = this.st.meta[j.key] || {}, ci = today ? this.ciOf(j) : (mt.ci != null && mt.ciDay === date ? +mt.ci : null), co = today ? this.coOf(j) : (mt.co != null && mt.coDay === date ? +mt.co : null);
@@ -4053,7 +4079,7 @@ class Dispatch {
       return [date, branch, this.type, team, tech, pos, j.wo, j.cid, j.uid || '', j.name || '', j.area || '', j.prob || '', j.cat || '', j.tier || '', Math.round(this.score(j)), gxSt(j),
         CONF[mt.conf || 'none'] || '', STAT[mt.stat || 'none'] || '', r ? tm(r.arr) : '', r ? tm(r.end) : '', tm(ci), tm(co), ci != null && co != null ? Math.max(0, Math.round(co - ci)) : '',
         Math.round(this.dur(j)), r ? r.hop : '', r ? Math.round(r.d * 10) / 10 : '', team === 'H+1' ? ({ internal: 'Internal', customer: 'Permintaan pelanggan', pending: 'Pending', manual: 'Ditambah manual' }[P.why[j.key]] || 'Internal') : '',
-        note, arrOf(j) && arrOf(j)[0] ? new Date(arrOf(j)[0]).toTimeString().slice(0, 5) : '', arrOf(j) && arrOf(j)[1] != null ? arrOf(j)[1] : '', isFinite(j.lat) ? +(+j.lat).toFixed(6) : '', isFinite(j.lng) ? +(+j.lng).toFixed(6) : '', gm(j)];
+        note, arrOf(j) && arrOf(j)[0] ? new Date(arrOf(j)[0]).toTimeString().slice(0, 5) : '', arrOf(j) && arrOf(j)[1] != null ? arrOf(j)[1] : '', isFinite(j.lat) ? +(+j.lat).toFixed(6) : '', isFinite(j.lng) ? +(+j.lng).toFixed(6) : '', (plusCode(j.lat, j.lng) || {}).full || '', gm(j)];
     };
     const wo = [], sum = [];
     T.forEach((t, n) => {
@@ -4082,7 +4108,7 @@ class Dispatch {
     return {
       file: 'IDS ' + this.type + ' ' + (branch || 'semua') + ' ' + date,
       sheets: [
-        { name: 'Work orders', cols: woCols, rows: wo, widths: { 'Pelanggan': 26, 'Nomor WO': 22, 'Teknisi GX One': 30, 'Google Maps': 44, 'Catatan': 30, 'Area': 22 } },
+        { name: 'Work orders', cols: woCols, rows: wo, widths: { 'Pelanggan': 26, 'Nomor WO': 22, 'Teknisi GX One': 30, 'Plus Code': 14, 'Google Maps': 44, 'Catatan': 30, 'Area': 22 } },
         { name: 'Per team', cols: ['Tanggal', 'Cabang', 'Tipe', 'Team', 'Teknisi GX One', 'Jumlah WO', 'Sudah check-in', 'Sudah check-out', 'Belum selesai', 'Jam kerja (menit)', 'Perjalanan (menit)', 'Jarak (km)', 'Shift mulai', 'Shift selesai', 'Perkiraan selesai', 'Tracker', 'Status tracker'], rows: sum, widths: { 'Teknisi GX One': 30, 'Tracker': 24 } },
         { name: 'Cek koordinat', cols: ['Nomor WO', 'CID', 'User ID', 'Pelanggan', 'Team', 'Tiba (GX One)', 'Jarak teknisi ke titik WO (m)', 'Penilaian', 'Latitude', 'Longitude', 'Google Maps'], rows: chk, widths: { 'Pelanggan': 26, 'Nomor WO': 22, 'Penilaian': 30, 'Google Maps': 44 } },
         { name: 'Alarm teknisi', cols: ['Tanggal', 'Cabang', 'Team', 'Jenis alarm', 'Mulai', 'WO', 'Teknisi', 'Ditangani', 'Oleh', 'Yang menelepon', 'Alasan', 'Catatan', 'Selesai sendiri', 'Sebab selesai'], rows: alarms, widths: { 'Catatan': 30, 'Alasan': 24 } },
@@ -4155,7 +4181,8 @@ class Dispatch {
       style: { background: ug.bg, opacity: this.ui.drag === j.key ? 0.4 : 1, cursor: 'auto', boxShadow: line ? 'inset 0 3px 0 ' + C.acc : 'none', outline: this.ui.hl === j.key ? '3px solid ' + C.acc : 'none', outlineOffset: -3 } },
       td('n', [this.grip(e, j, !lk && !ro), colId === 'next' ? '—' : String(idx + 1)], { borderLeft: '5px solid ' + ug.c, font: "600 12px 'JetBrains Mono',ui-monospace,monospace", color: C.ink, width: 46, whiteSpace: 'nowrap' }),
       td('wo', [e('div', { key: 'a', style: { font: "600 12.5px 'JetBrains Mono',ui-monospace,monospace", color: C.ink, whiteSpace: 'nowrap' } }, j.wo),
-        e('div', { key: 'b', style: { font: MONO, color: C.muted, whiteSpace: 'nowrap' } }, (j.uid || '—') + ' · CID ' + j.cid)]),
+        e('div', { key: 'b', style: { font: MONO, color: C.muted, whiteSpace: 'nowrap' } }, (j.uid || '—') + ' · CID ' + j.cid),
+        this.plusLine(e, j, 'pc')]),
       td('cu', [e('div', { key: 'a', style: { color: C.ink } }, j.name || '—'), e('div', { key: 'b', style: { color: C.muted, fontSize: 11.5 } }, [j.area, j.prob].filter(Boolean).join(' · ')),
         ...flags.slice(0, 3).map((f, k) => e('div', { key: 'f' + k, style: { fontSize: 11, fontWeight: 600, color: f[0] === 'bad' ? C.bad : f[0] === 'good' ? C.good : f[0] === 'info' ? C.muted : C.warn } }, f[1])),
         r && r.hint && !ro ? e('div', { key: 'h', style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: URG.blue.c } }, (this._J.by.get(r.hint.after) || {}).wo + ' is ' + r.hint.m + ' m away.',
@@ -4379,6 +4406,7 @@ class Dispatch {
             e('span', { style: { font: "600 12px 'JetBrains Mono',ui-monospace,monospace", color: C.ink } }, 'CID ' + j.cid)),
           e('span', { style: { font: "600 13px 'JetBrains Mono',ui-monospace,monospace", color: C.ink, whiteSpace: 'nowrap' }, title: 'Priority score' }, fmtN(sc))),
         e('div', { style: { font: "400 10.5px 'JetBrains Mono',ui-monospace,monospace", color: C.muted } }, j.wo + ' · ' + fd(j.t) + (j.area ? ' · ' + j.area : '') + (j.prob ? ' · ' + j.prob : '')),
+        this.plusLine(e, j),
         e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4 } }, ...chips),
         r ? e('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 8 } },
           e('div', null,

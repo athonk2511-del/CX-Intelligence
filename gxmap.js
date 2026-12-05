@@ -1,4 +1,4 @@
-// VERSI: LIVE29 (2026-12-04)
+// VERSI: LIVE31 (2026-12-05)
 // GlobalXtreme BI — customer map on OpenStreetMap tiles (Leaflet).
 // Points are painted on one canvas per redraw, so ~100k accounts stay fast.
 const LV = '1.9.4';
@@ -46,15 +46,52 @@ function techCss() {
     '@keyframes gxSiren{0%{background:#D9483B}50%{background:#7A1610}}',
     '.gx-locate-ring{animation:gxLoc 1.2s ease-in-out 4}',
     '@keyframes gxLoc{50%{stroke-opacity:.2}}',
+    '.gx-dark-tiles{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.88) saturate(.7)}',
     '@media (prefers-reduced-motion:reduce){.gx-tech-on .gx-tech-dot,.gx-tech-wave,.gx-siren-core,.gx-siren-ring,.gx-locate-ring{animation:none}}',
   ].join('\n');
   document.head.appendChild(st);
+}
+// Plus Code (Open Location Code) of a point, 10 digits (same as plusCode in gxdispatch.js).
+const OLC = '23456789CFGHJMPQRVWX';
+export function plusCode(lat, lng) {
+  if (lat == null || lng == null || lat === '' || lng === '') return null;
+  lat = +lat; lng = +lng;
+  if (!isFinite(lat) || !isFinite(lng) || (lat === 0 && lng === 0)) return null;
+  lat = Math.min(Math.max(lat, -90), 90); lng = ((lng + 180) % 360 + 360) % 360 - 180;
+  let a = Math.min(Math.floor((lat + 90) * 8000 + 1e-9), 180 * 8000 - 1), b = Math.floor((lng + 180) * 8000 + 1e-9), s = '';
+  for (let i = 4; i >= 0; i--) { const p = Math.pow(20, i); s += OLC[Math.floor(a / p) % 20] + OLC[Math.floor(b / p) % 20]; }
+  const full = s.slice(0, 8) + '+' + s.slice(8);
+  return { full, short: full.slice(4) };
+}
+// Base maps to choose from (top right of every map). The choice is kept in this browser. No traffic layer: every traffic
+// tile service needs a paid key (Google, TomTom, HERE).
+const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+const BASES = [
+  { id: 'street', name: 'Street (OSM)', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', o: { maxZoom: 19, attribution: OSM_ATTR } },
+  // Satellite photo with road and place names on top (Esri World Imagery, no key needed).
+  { id: 'sat', name: 'Satellite', url: ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', o: { maxZoom: 19, maxNativeZoom: 18, attribution: 'Imagery &copy; Esri, Maxar, Earthstar Geographics' },
+    labels: [ESRI + 'Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', ESRI + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'] },
+  // Night: the same OSM map, darkened in the browser (class gx-dark-tiles in techCss).
+  { id: 'dark', name: 'Dark / night', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', o: { maxZoom: 19, attribution: OSM_ATTR, className: 'gx-dark-tiles' } },
+];
+function addBases(L, map) {
+  const layers = {}, by = {};
+  if (!map.getPane('gxLabels')) { const p = map.createPane('gxLabels'); p.style.zIndex = 250; p.style.pointerEvents = 'none'; }
+  BASES.forEach(b => {
+    const t = L.tileLayer(b.url, b.o), l = b.labels ? L.layerGroup([t].concat(b.labels.map(u => L.tileLayer(u, { pane: 'gxLabels', maxZoom: 19, maxNativeZoom: 18 })))) : t;
+    layers[b.name] = l; by[b.id] = l; l._gxId = b.id;
+  });
+  let pick = 'street'; try { pick = localStorage.getItem('gx.map.base') || 'street'; } catch (e) {}
+  (by[pick] || by.street).addTo(map);
+  L.control.layers(layers, null, { position: 'topleft', collapsed: true }).addTo(map);
+  map.on('baselayerchange', ev => { try { localStorage.setItem('gx.map.base', ev.layer._gxId || 'street'); } catch (e) {} });
 }
 export async function createMap(el, data, opts) {
   const L = await loadLeaflet();
   // The mouse wheel zooms at once again (2026-12-01): the IDS map now has its own view.
   const map = L.map(el, { zoomControl: true, worldCopyJump: false, minZoom: 4, scrollWheelZoom: true });
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
+  addBases(L, map);
   map.setView([-2.5, 117], 5);
   let F = { colorBy: 'status', status: [true, true, true], hide: {}, branch: -1, wd: [true, true, false], wdOnly: false, display: 'points', heatCat: 'all', heatR: 20, ptA: 1, heatA: 0.8, areaA: 1 };
   let hitX = new Float32Array(0), hitY = new Float32Array(0), hitI = new Int32Array(0), hitN = 0, radius = 2;
@@ -288,9 +325,10 @@ export async function createMap(el, data, opts) {
     return row('Grid cell', esc(cellLabel(k))) + row('Work area', t ? '<span style="color:' + t.color + ';font-weight:600">' + esc(t.name) + '</span>' : 'Unassigned');
   }
   // Coordinates and a link that opens the same point in Google Maps, to compare the pin with Google (2026-12-04).
-  function gmapRow(lat, lng) {
-    const ll = (+lat).toFixed(6) + ',' + (+lng).toFixed(6);
-    return '<div style="border-top:1px solid #DCDCD8;margin:4px 0 1px"></div><div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><span style="font:500 11px \'IBM Plex Mono\',monospace;color:#5F5F5B">' + ll +
+  function gmapRow(lat, lng, area) {
+    const ll = (+lat).toFixed(6) + ',' + (+lng).toFixed(6), pc = plusCode(lat, lng);
+    const pcRow = pc ? '<div style="display:flex;justify-content:space-between;gap:16px"><span style="color:#5F5F5B">Plus Code</span><span title="' + pc.full + '" style="color:#1F1F1D;font:600 11.5px \'IBM Plex Mono\',monospace;text-align:right;user-select:all">' + esc(pc.short + (area ? ' ' + area : '')) + '</span></div>' : '';
+    return pcRow + '<div style="border-top:1px solid #DCDCD8;margin:4px 0 1px"></div><div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><span style="font:500 11px \'IBM Plex Mono\',monospace;color:#5F5F5B">' + ll +
       '</span><a href="https://www.google.com/maps?q=' + ll + '" target="_blank" rel="noopener noreferrer" style="color:#1F5FBF;font-weight:600;white-space:nowrap">Buka di Google Maps ↗</a></div>';
   }
   function openAt(i) {
@@ -303,7 +341,7 @@ export async function createMap(el, data, opts) {
       + row('Latest WO', esc(w.wo)) + row('WO date', w.t ? new Date(w.t).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—') + (w.n > 1 ? row('Wiredown WOs', esc(w.n)) : '') : '';
     const wrap = h => '<div style="font:400 12px \'IBM Plex Sans\',system-ui,sans-serif;color:#1F1F1D;min-width:220px;display:flex;flex-direction:column;gap:3px">' + h + '</div>';
     const popup = L.popup({ maxWidth: 320 }).setLatLng([data.lat[i], data.lng[i]])
-      .setContent(wrap(head + esc(data.name[i] || 'Customer') + '</div>' + base + row('Plan', esc(data.variant[i] || '—')) + row('Area', esc(data.area[i] || '—')) + gridRows(i) + wdRows + gmapRow(data.lat[i], data.lng[i]))).openOn(map);
+      .setContent(wrap(head + esc(data.name[i] || 'Customer') + '</div>' + base + row('Plan', esc(data.variant[i] || '—')) + row('Area', esc(data.area[i] || '—')) + gridRows(i) + wdRows + gmapRow(data.lat[i], data.lng[i], data.area[i]))).openOn(map);
     return popup;
   }
   let ring = null;
