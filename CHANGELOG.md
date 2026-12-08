@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-08 (IDS: WO Closed, Cancelled dan Rescheduled tetap di list team)
+
+### Changed
+
+- WO yang Closed (atau Checked Out) di GX One tetap di list team sampai akhir hari, dan drive time serta work time-nya tetap dihitung.
+- WO yang di-assign langsung di GX One ke teknisi yang sudah di-link ke team, lalu Closed hari itu, masuk ke list team tersebut walaupun tidak pernah ada di plan IDS (juga kalau WO itu sebelumnya ada di H+1). Posisinya mengikuti jam check-in atau jam closed.
+- WO yang Cancelled di GX One atau di-Cancel di IDS keluar dari route, jadi tidak ada drive time maupun work time dan ETA berikutnya maju. Kartu abu-abu bertanda CANCELLED tetap tampil di posisi lamanya sampai akhir hari.
+- WO Rescheduled (status Pending atau Rescheduled di GX One, atau "Asks to reschedule" di IDS) juga keluar dari route tanpa drive time dan work time. Kartu abu-abu RESCHEDULED tetap tampil di list team, dan WO-nya masuk ke H+1 sebagai pekerjaan biasa. Ini hanya berlaku saat statusnya berubah. WO yang sudah Pending ketika dimasukkan dispatcher ke sebuah team tetap di team itu.
+- Status "Rescheduled" atau "Re-scheduled" di GX One sekarang dianggap sama dengan Pending. Ejaan "Canceled" dan "Cancelled" dua-duanya dikenali.
+- Kartu abu-abu hilang kalau WO-nya dikembalikan ke team (restore atau dipindah dispatcher), dan direset saat hari berganti.
+- gxdispatch.js dan gxdata.js, import `?v=2026-12-08a`.
+
 ## 2026-12-05 b (Peta IDS: mode fokus per team)
 
 ### Added

@@ -418,13 +418,17 @@ const woState = st => st === 'Closed' || st === 'Checked Out' ? 2 : st === 'Open
 // Date of work ('02/12/2026' or '2026-12-02') as yyyy-mm-dd, '' when there is none.
 const dayOf = s => { const m = String(s || '').match(/^(\d{2})\/(\d{2})\/(\d{4})/); if (m) return m[3] + '-' + m[2] + '-' + m[1]; const i = String(s || '').match(/^\d{4}-\d{2}-\d{2}/); return i ? i[0] : ''; };
 // Latest work order per CID from a snapshot, in the shape of loadWiredown. Cancelled ones are left out, as with the CSV.
+// 2026-12-08: Rescheduled (any spelling) counts as Pending: never visited, back in H+1. Cancelled work orders are kept apart
+// in cxl (by WO number) so a WO cancelled during the day stays visible, greyed, in the team list where it was.
+export const woResched = st => /pending|re-?schedul/i.test(String(st || ''));
+export const woCancelled = st => /^cancell?ed$/i.test(String(st || '').trim());
 export function woLiveMaps(rows) {
-  const out = { WWR: new Map(), WCM: new Map(), all: new Map(), fin: new Map() };
+  const out = { WWR: new Map(), WCM: new Map(), all: new Map(), fin: new Map(), cxl: new Map() };
   (rows || []).forEach(([wo, cid, st, cr, pr, ca, so, dw, brn, fin, , , , , , , , , , tech, techId, , mates]) => {
     const ty = wo.slice(0, 3), by = out[ty]; if (!by) return;
     out.all.set(wo, st);
-    if (st === 'Cancelled') return;
-    const x = { state: woState(st), wo, raw: st, t: woTime(cr), n: 1, prio: pr || '', cat: ca || '', prob: so || '', pend: st === 'Pending', br: brn || '', live: true, cid, fin: +fin || 0, tech: tech || '', techId: techId || '', mates: mates || '', dow: dayOf(dw) };
+    const x = { state: woState(st), wo, raw: st, t: woTime(cr), n: 1, prio: pr || '', cat: ca || '', prob: so || '', pend: woResched(st), br: brn || '', live: true, cid, fin: +fin || 0, tech: tech || '', techId: techId || '', mates: mates || '', dow: dayOf(dw) };
+    if (woCancelled(st)) { out.cxl.set(wo, { ...x, state: 2, pend: false, fin: 0 }); return; }
     if (x.state === 2 && x.fin) out.fin.set(wo, x);
     const e = by.get(cid);
     if (!e) { by.set(cid, x); return; }
@@ -436,13 +440,13 @@ export function woLiveMaps(rows) {
 // The CSV work orders with the live list on top. Live wins for every CID it lists; a CSV work order that is still open
 // in the (older) file but no longer open in GX One counts as closed. A newer closed order of the CSV stays the latest.
 export function woOverlay(base, rows, since = 0) {
-  const L = woLiveMaps(rows), out = { ...base, src: 'api', WWR: new Map(), WCM: new Map(), fin: L.fin };
+  const L = woLiveMaps(rows), out = { ...base, src: 'api', WWR: new Map(), WCM: new Map(), fin: L.fin, cxl: L.cxl };
   ['WWR', 'WCM'].forEach(ty => {
     base[ty].forEach((w, cid) => {
       if (w.state > 1) { out[ty].set(cid, w); return; }
       const st = L.all.get(String(w.wo || '').toUpperCase());
       // Older than the live list reaches: GX One was not asked about it, so the CSV state stays.
-      out[ty].set(cid, (st && st !== 'Closed' && st !== 'Cancelled' && st !== 'Checked Out') || (!st && w.t < since) ? w : { ...w, state: 2, pend: false, raw: st || 'Not open in GX One' });
+      out[ty].set(cid, (st && st !== 'Closed' && !woCancelled(st) && st !== 'Checked Out') || (!st && w.t < since) ? w : { ...w, state: 2, pend: false, raw: st || 'Not open in GX One' });
     });
     L[ty].forEach((x, cid) => {
       const b = out[ty].get(cid);
@@ -456,7 +460,7 @@ export function woOverlay(base, rows, since = 0) {
 // What changed between two snapshots, per type: the visible proof that the live data moves.
 export function woChanges(old, rows) {
   const was = new Map((old || []).map(r => [r[0], r])), out = { WWR: { add: 0, done: 0, upd: 0 }, WCM: { add: 0, done: 0, upd: 0 } };
-  const fin = st => st === 'Closed' || st === 'Cancelled' || st === 'Checked Out';
+  const fin = st => st === 'Closed' || woCancelled(st) || st === 'Checked Out';
   (rows || []).forEach(r => {
     const o = out[r[0].slice(0, 3)], w = was.get(r[0]); was.delete(r[0]); if (!o) return;
     if (!w) { if (!fin(r[2])) o.add++; } else if (fin(r[2]) && !fin(w[2])) o.done++; else if (r[2] !== w[2] || (r[10] || '') !== (w[10] || '') || r[4] !== w[4] || r[5] !== w[5] || (r[19] || '') !== (w[19] || '') || (r[20] || '') !== (w[20] || '')) o.upd++;
@@ -493,7 +497,7 @@ function woApply(m, base, live) {
   m.woBy = { WWR: all.WWR, WCM: all.WCM };
   m.woKey = key;
   if (on) {
-    m.woFin = all.fin;
+    m.woFin = all.fin; m.woCx = all.cxl || new Map();
     m.woSrc = 'api'; m.woUpdated = live.at; m.loadedAt = live.at; m.woProblem = null;
     const has = new Set(Array.from({ length: m.count }, (x, i) => String(m.cid[i]).replace(/\D/g, '')));
     m.woNoCust = { WWR: 0, WCM: 0 };
@@ -514,7 +518,7 @@ export function idsFromRows(live, prev) {
   const S = (prev && prev._S) || { n: 0, ix: new Map(), pm: new Map(), bm: new Map(), products: [], branches: [],
     lat: [], lng: [], status: [], product: [], branch: [], cid: [], uid: [], name: [], area: [], variant: [], start: [], blockAt: [], endAt: [], mrc: [], wd: [], wdInfo: [], cm: [], cmInfo: [] };
   const rows = live.rows || [], none = { WWR: new Map(), WCM: new Map(), events: [] };
-  const all = live.rows ? woOverlay(none, rows, live.since || 0) : { ...none, fin: new Map() };
+  const all = live.rows ? woOverlay(none, rows, live.since || 0) : { ...none, fin: new Map(), cxl: new Map() };
   const at = (list, map, key, mk) => { if (!map.has(key)) { map.set(key, list.length); list.push(mk(key, list.length)); } return map.get(key); };
   // Newest work order of a customer last, so its location and account status are the ones used.
   const noMap = { WWR: { loc: 0, st: {} }, WCM: { loc: 0, st: {} } }, best = new Map();
@@ -548,7 +552,7 @@ export function idsFromRows(live, prev) {
     idsOnly: true, _S: S, lat: S.lat, lng: S.lng, status: S.status, product: S.product, branch: S.branch, cid: S.cid, uid: S.uid, name: S.name, area: S.area, variant: S.variant,
     start: S.start, blockAt: S.blockAt, endAt: S.endAt, mrc: S.mrc, wd: S.wd, wdInfo: S.wdInfo, cm: S.cm, cmInfo: S.cmInfo, products: S.products, branches: S.branches,
     statuses: MAP_STATUS, wdStatuses: WD_STATUS, wdTotal: all.WWR.size, wdMatched, cmTotal: all.WCM.size, cmMatched, noCoord: [], wo: { n: 0, pt: new Int32Array(0), type: new Uint8Array(0), t: new Float64Array(0) },
-    woBy: { WWR: all.WWR, WCM: all.WCM }, woFin: all.fin, woNoMap: noMap, woKey: live.mode + '|' + live.hash + '|' + (live.rows ? 1 : 0),
+    woBy: { WWR: all.WWR, WCM: all.WCM }, woFin: all.fin, woCx: all.cxl || new Map(), woNoMap: noMap, woKey: live.mode + '|' + live.hash + '|' + (live.rows ? 1 : 0),
     woRep: live.rows ? new Map(rows.map(r => [r[0], { st: r[2], rep: r[10] || '', ci: +r[21] || 0 }])) : null,
     woSrc: live.rows ? 'api' : 'none', woUpdated: live.at || 0, loadedAt: live.at || Date.now(),
     woProblem: live.rows ? null : 'Live work orders from GX One could not be read: ' + String(live.problem || 'no data').replace(/\.+$/, '') + '.',
@@ -1748,7 +1752,7 @@ async function loadWiredown() {
   r.rows.forEach(([f, wo, st, dt, pr, ca, pb, brn]) => {
     const k = String(f).replace(/\D/g, ''); if (!k) return;
     const ty = String(wo || '').slice(0, 3).toUpperCase(), by = out[ty]; if (!by) return;
-    const t = (parseDMY(dt) || new Date(0)).getTime(), s = state(st), pend = /pending/i.test(String(st || ''));
+    const t = (parseDMY(dt) || new Date(0)).getTime(), s = state(st), pend = /pending|re-?schedul/i.test(String(st || ''));
     out.events.push([k, ty === 'WWR' ? 0 : 1, t]);
     const e = by.get(k);
     // prio / cat / prob: ticket priority (G), category (P) and problem (Q) of that work order, for the dispatch planner.
@@ -1764,12 +1768,12 @@ async function loadWiredown() {
 // aging; events use Date of Work (Y), falling back to WO Created.
 async function loadWiredownCsv() {
   const r = await woQuery("select L, B, F, H, T, R, S, Y, C where (B starts with 'WWR' or B starts with 'WCM') and " + WO_LIVE + " and L is not null");
-  const state = s => { const v = String(s || '').toLowerCase(); return /closed/.test(v) ? 2 : /progress|started|checked|pending/.test(v) ? 1 : 0; };
+  const state = s => { const v = String(s || '').toLowerCase(); return /closed/.test(v) ? 2 : /progress|started|checked|pending|schedul/.test(v) ? 1 : 0; };
   const out = { WWR: new Map(), WCM: new Map(), events: [], src: 'wo' };
   r.rows.forEach(([l, wo, st, cr, pr, an, so, dw, brn]) => {
     const k = String(l).replace(/\D/g, ''); if (!k) return;
     const ty = String(wo || '').slice(0, 3).toUpperCase(), by = out[ty]; if (!by) return;
-    const t = (parseDMY(cr) || new Date(0)).getTime(), s = state(st), pend = /pending/i.test(String(st || ''));
+    const t = (parseDMY(cr) || new Date(0)).getTime(), s = state(st), pend = /pending|re-?schedul/i.test(String(st || ''));
     const ev = parseDMY(dw); out.events.push([k, ty === 'WWR' ? 0 : 1, ev ? ev.getTime() : t]);
     const e = by.get(k);
     if (!e) { by.set(k, { state: s, wo, raw: st, t, n: 1, prio: pr || '', cat: an || '', prob: so || '', pend, br: brn || '' }); return; }
