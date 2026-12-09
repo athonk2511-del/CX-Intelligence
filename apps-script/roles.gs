@@ -1,4 +1,4 @@
-/* VERSI: LIVE28 (2026-12-03) */
+/* VERSI: LIVE29 (2026-12-09) */
 /* CX Intelligence — users and roles for the Apps Script proxy.
  *
  * Add this file to the proxy project (Apps Script editor → + → Script, name it "roles").
@@ -104,7 +104,32 @@ function gxCanReadGid_(user, gid) {
 
 function gxDataKey_() { return gxProps_().getProperty(GX_PROP_DATA_KEY) || ''; }
 
+// LIVE29: any error inside the proxy now answers JSON with the reason. Before, an error made Google answer an HTML page
+// the browser could not read, and the dashboard only said "The Apps Script proxy did not answer".
 function doGet(e) {
+  try { return gxDoGet_(e); } catch (err) { return gxJson_({ status: 'error', error: gxErrText_(err), errors: [{ message: gxErrText_(err) }] }); }
+}
+function doPost(e) {
+  try { return gxDoPost_(e); } catch (err) { return gxJson_({ error: gxErrText_(err) }); }
+}
+function gxErrText_(err) {
+  const m = String((err && err.message) || err || 'Unknown error');
+  if (/quota|storage|exceeded|too large|maximum/i.test(m)) return 'Proxy error: ' + m + ' — Script Properties are full. ' + gxPropUsage_();
+  if (/lock/i.test(m)) return 'The proxy is busy with other dashboard screens. Wait a few seconds and try again.';
+  return 'Proxy error: ' + m;
+}
+// Size of the Script Properties (Google allows about 500 KB in total), biggest groups first.
+function gxPropUsage_() {
+  try {
+    const all = gxProps_().getProperties(), g = {}; let t = 0;
+    Object.keys(all).forEach(k => { const n = k.length + String(all[k]).length, grp = k.replace(/_\d+$/, '_*'); g[grp] = (g[grp] || 0) + n; t += n; });
+    return 'In use: ' + Math.round(t / 1024) + ' KB of ~500 KB (' + Object.keys(g).sort((a, b) => g[b] - g[a]).slice(0, 5).map(k => k + ' ' + Math.round(g[k] / 1024) + ' KB').join(', ') + ').';
+  } catch (e) { return ''; }
+}
+// Run by hand in the Apps Script editor (select gxStorageReport, Run, then View → Logs) to see what fills the properties.
+function gxStorageReport() { Logger.log(gxPropUsage_()); }
+
+function gxDoGet_(e) {
   const p = (e && e.parameter) || {};
   if (p.action === 'eta') return gxEtaApi_(p);
   // Schedule API for GX One (schedule.gs). It is read through the IDS API gateway (Authorization header, POST below);
@@ -135,7 +160,7 @@ function doGet(e) {
   return doGetData_(e);
 }
 
-function doPost(e) {
+function gxDoPost_(e) {
   let req = {};
   try { req = JSON.parse(e.postData.contents); } catch (err) { return gxJson_({ error: 'Bad request' }); }
   if (req.action === 'login') return gxLogin_(req);
@@ -175,7 +200,8 @@ function gxUsersApi_(req) {
   const me = gxUser_(req.key);
   if (!me || me.role !== 'admin') return gxJson_({ error: 'UNAUTHORIZED' });
   const lock = LockService.getScriptLock();
-  lock.waitLock(10000);
+  // LIVE29: wait up to 30 s (open IDS screens hold the same lock while they save the plan), and say so when it is busy.
+  if (!lock.tryLock(30000)) return gxJson_({ error: 'The proxy is busy with other dashboard screens (IDS). Wait a few seconds and press Save again.' });
   try {
     const all = gxUsers_(), d = req.data || {};
     const view = (id, u) => ({ id: id, name: u.name, email: u.email || '', role: u.role, menus: u.menus || [], disabled: !!u.disabled, created: u.created || '', updated: u.updated || '', keyHint: '…' + String(u.key || '').slice(-4) });

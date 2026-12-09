@@ -2031,7 +2031,7 @@ export async function users(op, data) {
   const k = readKey();
   let res;
   try { res = await fetch(PROXY_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'users', op, key: k, data: data || null }) }); }
-  catch (e) { throw new Error('The Apps Script proxy did not answer. Add the role functions from ROLE_SETUP.md and deploy a new version.'); }
+  catch (e) { throw new Error('The Apps Script proxy did not answer (no reply, or Google answered an error page). Paste apps-script/roles.gs LIVE29 into the proxy and deploy a new version: it then shows the real reason here.'); }
   const text = await res.text();
   let out; try { out = JSON.parse(text); } catch (e) { throw new Error('The proxy has no role management yet. Add the role functions from ROLE_SETUP.md and deploy a new version.'); }
   if (out.error) throw new Error(out.error === 'UNAUTHORIZED' ? 'Only an admin can manage users.' : out.error);

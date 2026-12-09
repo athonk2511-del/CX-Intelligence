@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-09 b (Role management: pesan error yang sebenarnya, roles.gs LIVE29)
+
+### Fixed
+
+- Role management menampilkan "The Apps Script proxy did not answer" setiap kali ada error di dalam proxy. Errornya sendiri tidak pernah muncul, karena Google membalas dengan halaman HTML yang tidak bisa dibaca browser. Mulai roles.gs LIVE29, semua error di doGet dan doPost dibalas dalam bentuk JSON berisi alasannya.
+- Kalau Script Properties penuh (batasnya sekitar 500 KB), pesan error ikut menampilkan pemakaiannya per kelompok, misalnya GX_IDS_WWR_*, GX_ETA_*, dan GX_USERS. Fungsi baru `gxStorageReport` bisa dijalankan manual dari editor Apps Script untuk melihat laporan yang sama.
+- Simpan user sekarang menunggu lock sampai 30 detik (sebelumnya 10 detik), karena layar IDS yang terbuka memakai lock yang sama saat menyimpan plan. Kalau masih sibuk, muncul pesan untuk mencoba lagi, bukan error.
+- gxdata.js, import `?v=2026-12-09b`.
+
 ## 2026-12-09 (CSAT: tema komentar negatif mengikuti periode)
 
 ### Fixed
