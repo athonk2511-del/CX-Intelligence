@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-09 (CSAT: tema komentar negatif mengikuti periode)
+
+### Fixed
+
+- Kartu "Recurring themes in negative feedback" sebelumnya berisi teks tetap yang ditulis sekali dan tidak pernah berubah. Yang berubah ikut periode hanya angka komentarnya. Sekarang tema dihitung dari komentar 3★ ke bawah di periode yang dipilih, pakai kata kunci bahasa Indonesia dan Inggris. Tiap tema menampilkan jumlah komentar, persentase, dan 2 contoh komentar asli. Tema diurutkan dari yang paling banyak, dan komentar yang tidak cocok dengan tema mana pun juga disebutkan jumlahnya.
+- Komentar CSAT sebelumnya diambil dari 400 komentar terbaru sepanjang masa, baru kemudian difilter per bulan, sehingga bulan-bulan lama hampir kosong. Sekarang komentar diambil langsung per bulan, maksimal 3.000 per bulan. Untuk "All" tetap 400 komentar terbaru.
+- Kartu "Where customers answer from" (device dan browser) sekarang mengikuti bulan yang dipilih.
+- gxdata.js, import `?v=2026-12-09a`.
+
 ## 2026-12-08 (IDS: WO Closed, Cancelled dan Rescheduled tetap di list team)
 
 ### Changed

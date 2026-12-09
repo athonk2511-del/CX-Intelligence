@@ -1082,12 +1082,38 @@ export async function loadChat(frtSla = 5, rtSla = 2) {
 
 /* ---------- 7. CSAT ---------- */
 
+/* Recurring themes in low-rated CSAT comments (3★ or below), counted from the comments of the selected period.
+   Keyword rules in Indonesian and English; one comment can count in more than one theme. 2026-12-09: replaces the
+   fixed text that was written once and never followed the period. */
+const CSAT_THEMES = [
+  { key: 'resp', title: 'Slow response and chatbot loops', re: /respon|response|balas|reply|chat ?bot|\bbot\b|robot|template|otomatis|nunggu|menunggu|tunggu|waiting|\bwait|antri|antre|dioper|di oper|lempar|ulang[- ]ulang|berulang|\bcs\b|admin|operator|call ?cent|hotline|telp|telepon/i },
+  { key: 'tech', title: 'Field technician delays and visits', re: /teknisi|tekhnisi|technician|engineer|kunjungan|visit|datang|dateng|jadwal|schedule|janji|\bjam\b|sore|besok|tomorrow/i },
+  { key: 'bill', title: 'Billing, fees and sales promises', re: /tagih|\bbill|bayar|payment|biaya|charge|\bfee|harga|price|mahal|expensive|promo|invoice|denda|sales|marketing|kontrak|contract|berlangganan|langganan|subscription/i },
+  { key: 'conn', title: 'Connection quality and outages', re: /lemot|lelet|speed|kecepatan|mbps|putus|disconnect|\bdown\b|mati|gangguan|ganguan|trouble|offline|\blos\b|ping|latency|lag|sinyal|signal|wifi|wi-fi|koneksi|connection|jaringan|network|internet|lambat|slow|redaman|kabel|cable|router|modem|ont\b/i },
+  { key: 'comp', title: 'Compensation for downtime', re: /kompensasi|compensat|ganti rugi|potongan|diskon|discount|credit|kredit|restitusi|refund|dikembalikan|pengembalian/i },
+  { key: 'staff', title: 'Staff attitude and resolution', re: /ramah|sopan|rude|kasar|jutek|attitude|sikap|tidak membantu|gak membantu|ga membantu|unhelpful|tidak jelas|ga jelas|gak jelas|solusi|solution|resolve|selesai|tuntas|beres/i },
+];
+export function csatThemes(list) {
+  const L = (list || []).filter(c => c && c.text && c.text.trim());
+  const out = CSAT_THEMES.map(t => ({ key: t.key, title: t.title, n: 0, ex: [] }));
+  let other = 0;
+  L.forEach(c => {
+    let hit = false;
+    CSAT_THEMES.forEach((t, i) => { if (t.re.test(c.text)) { hit = true; const o = out[i]; o.n++; if (o.ex.length < 2 && c.text.trim().length >= 12) o.ex.push(c.text.trim()); } });
+    if (!hit) other++;
+  });
+  return { total: L.length, other, themes: out.filter(t => t.n).sort((a, b) => b.n - a.n).map(t => ({ ...t, share: pct(t.n, L.length) })) };
+}
+
 export async function loadCsat(period) {
+  // 2026-12-09: comments, device and browser follow the selected month. Before, comments were the latest 400 on record
+  // (then filtered, so older months showed few or none) and device / browser always counted every response.
+  const [pm, py] = period === 'all' ? [] : String(period).split('/'), pw = period === 'all' ? '' : `year(S) = ${+py} and month(S) = ${+pm - 1}`;
   const [daily, device, browser, comments, surv] = await Promise.all([
     gviz(TABS.csat, 'select year(S), month(S), day(S), C, count(G) group by year(S), month(S), day(S), C'),
-    gviz(TABS.csat, 'select J, count(G) group by J order by count(G) desc'),
-    gviz(TABS.csat, 'select K, count(G) group by K order by count(G) desc limit 8'),
-    gviz(TABS.csat, 'select S, C, D, E, F where D is not null order by S desc limit 400'),
+    gviz(TABS.csat, `select J, count(G)${pw ? ' where ' + pw : ''} group by J order by count(G) desc`),
+    gviz(TABS.csat, `select K, count(G)${pw ? ' where ' + pw : ''} group by K order by count(G) desc limit 8`),
+    gviz(TABS.csat, `select S, C, D, E, F where D is not null${pw ? ' and ' + pw : ''} order by S desc limit ${pw ? 3000 : 400}`),
     surveyCsat(),
   ]);
   // Survey Studio responses linked to CSAT count like sheet rows: [year, month (0-based), day, rating, 1].
@@ -1133,6 +1159,7 @@ export async function loadCsat(period) {
     commentShare: pct(cmt.length, total),
     survey: { n: survIn.length, forms: surveyCsatInfo.forms, error: surveyCsatInfo.error },
     detractors: cmt.filter(c => c.rating <= 3),
+    themes: csatThemes(cmt.filter(c => c.rating <= 3)),
     promoters: cmt.filter(c => c.rating >= 4),
   };
 }

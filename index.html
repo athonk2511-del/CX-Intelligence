@@ -287,7 +287,7 @@ class Component extends DCLogic {
     window.addEventListener('keydown', this.onUndoKey);
     document.addEventListener('fullscreenchange', this.onFsChange);
     try {
-      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-08a'), import('./gxcharts-v2.js?v=2026-12-01n')]);
+      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-09a'), import('./gxcharts-v2.js?v=2026-12-01n')]);
       this.D = D; this.charts = C.makeCharts(React); this.PAL = C.PALETTE;
       D.setSheetUrl(this.props.sheetUrl);
       if (D.onCsvProgress) this.offCsv = D.onCsvProgress(ev => this.onCsvBatch(ev));
@@ -3177,20 +3177,18 @@ class Component extends DCLogic {
         }),
       }),
       this.card('Where customers answer from', {
-        span: 6, meta: 'all responses on record',
+        span: 6, meta: this.state && this.state.period === 'all' ? 'all responses on record' : 'responses in period',
         body: React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 18 } },
           React.createElement(RankBars, { data: s.device, total: s.device.reduce((a, b) => a + b.value, 0), color: this.PAL[1] }),
           React.createElement(RankBars, { data: s.browser, total: s.browser.reduce((a, b) => a + b.value, 0), color: this.PAL[5] })),
       }),
       this.card('Recurring themes in negative feedback', {
         span: 6, meta: s.detractors.length + ' comments at 3★ or below',
-        body: this.bullets([
-          { title: 'Slow first response and chatbot loops.', text: 'Customers report waiting many hours for a first reply, receiving repeated template answers, and having to re-explain the same problem at every new contact because chat sessions carry no context forward.' },
-          { title: 'Field technician delays.', text: 'Faults left open for a full day or longer, and visit windows changed without notice. Corporate sites amplify the impact — one hotel account affected ten units at once.' },
-          { title: 'Sales and billing inconsistency.', text: 'Promotional terms promised at sale not honoured at activation, billing-cycle change requests left unprocessed until service was cut, and inspection fees not disclosed up front.' },
-          { title: 'Inconsistent connection quality.', text: 'Speeds below the subscribed package, fluctuating latency, and faults recurring every two to three weeks at the same locations, including physical damage to cable routes.' },
-          { title: 'No downtime compensation policy.', text: 'Business and work-from-home customers question the absence of any formal credit for prolonged outages — a policy gap with direct churn exposure in the highest-value segment.' },
-        ], '#D9483B'),
+        body: s.themes && s.themes.themes.length ? this.bullets(s.themes.themes.map(t => ({
+          title: t.title + ' — ' + D.fmtInt(t.n) + ' comments (' + D.fmtPct(t.share) + ').',
+          text: t.ex.length ? t.ex.map(x => '“' + (x.length > 110 ? x.slice(0, 107).trim() + '…' : x) + '”').join('  ') : '',
+        })), '#D9483B') : React.createElement('p', { style: { margin: 0, font: "500 13px 'Inter',system-ui,sans-serif", color: 'var(--gx-mut)' } }, 'No comments rated 3★ or below in this period.'),
+        note: s.themes && s.themes.total ? 'Counted from the written comments of this period by keyword (Indonesian and English); one comment can fall under more than one theme.' + (s.themes.other ? ' ' + D.fmtInt(s.themes.other) + ' comment' + (s.themes.other > 1 ? 's' : '') + ' matched no theme.' : '') : null,
       }),
       this.card('Verbatim customer feedback', {
         span: 12, meta: s.comments.length + ' comments in period',
