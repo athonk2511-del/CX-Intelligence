@@ -1,4 +1,4 @@
-/* VERSI: LIVE30 (2026-12-04) */
+/* VERSI: LIVE31 (2026-12-11) */
 /* CX Intelligence — live work orders from GX One for the IDS.
  *
  * Add this file to the proxy project (Apps Script editor → + → Script, name it "wo"). See WO_LIVE_SETUP.md.
@@ -490,24 +490,60 @@ function gxWoSave_(h, rows) {
 }
 // GX One's own id of each work order ("127001-91d4…"), by WO number, for the IDS schedule API (schedule.gs). Kept in the script
 // cache next to the rows; the rows themselves keep their columns.
+// LIVE31: the list only holds open work orders, so a WO that is Closed left it and lost its id (the API answered id: null).
+// Ids are now merged, not replaced: an id stays GX_WO_ID_KEEP days after its WO was last seen. Stored as
+// { v: 2, m: { "WWR-…": [id, day last seen] } }. The IDS itself does not read these ids.
+const GX_WO_ID_KEEP = 7;
+function gxWoIdDay_() { return Math.floor(Date.now() / 86400000); }
+function gxWoIdStore_() {
+  const c = CacheService.getScriptCache(), n = +(c.get('gxwoid_n') || 0);
+  if (!n) return {};
+  const ks = []; for (let i = 0; i < n; i++) ks.push('gxwoid_' + i);
+  const got = c.getAll(ks); let s = '';
+  for (let i = 0; i < n; i++) { if (got[ks[i]] == null) return {}; s += got[ks[i]]; }
+  let o; try { o = JSON.parse(s) || {}; } catch (e) { return {}; }
+  if (o.v === 2 && o.m && typeof o.m === 'object') return o.m;
+  // Older form { "WWR-…": id }: counted as seen today.
+  const m = {}, d = gxWoIdDay_(); Object.keys(o).forEach(function (k) { if (typeof o[k] === 'string') m[k] = [o[k], d]; });
+  return m;
+}
+function gxWoIdPut_(m) {
+  const c = CacheService.getScriptCache(), s = JSON.stringify({ v: 2, m: m }), n = Math.max(1, Math.ceil(s.length / GX_WO_CHUNK)), x = {};
+  for (let i = 0; i < n; i++) x['gxwoid_' + i] = s.slice(i * GX_WO_CHUNK, (i + 1) * GX_WO_CHUNK);
+  x.gxwoid_n = String(n);
+  c.putAll(x, 21600);
+}
+// found: { "WWR-…": id }. Adds them as seen today and drops ids not seen for GX_WO_ID_KEEP days.
+function gxWoIdMerge_(found) {
+  const d = gxWoIdDay_(), old = gxWoIdStore_(), m = {};
+  Object.keys(old).forEach(function (k) { if (Array.isArray(old[k]) && d - (+old[k][1] || 0) <= GX_WO_ID_KEEP) m[k] = old[k]; });
+  Object.keys(found).forEach(function (k) { m[k] = [found[k], d]; });
+  gxWoIdPut_(m);
+}
 function gxWoIdSave_(raw, map) {
   const ids = {};
   raw.forEach(function (o) {
     const wo = gxWoPick_(o, 'wo', map).toUpperCase(), id = gxWoPick_(o, 'id', map);
     if (/^[A-Z]{3}-/.test(wo) && id && id.length <= 80) ids[wo] = id;
   });
-  const c = CacheService.getScriptCache(), s = JSON.stringify(ids), n = Math.ceil(s.length / GX_WO_CHUNK), m = {};
-  for (let i = 0; i < n; i++) m['gxwoid_' + i] = s.slice(i * GX_WO_CHUNK, (i + 1) * GX_WO_CHUNK);
-  m.gxwoid_n = String(n);
-  c.putAll(m, 21600);
+  gxWoIdMerge_(ids);
 }
 function gxWoIds_() {
-  const c = CacheService.getScriptCache(), n = +(c.get('gxwoid_n') || 0);
-  if (!n) return {};
-  const ks = []; for (let i = 0; i < n; i++) ks.push('gxwoid_' + i);
-  const got = c.getAll(ks); let s = '';
-  for (let i = 0; i < n; i++) { if (got[ks[i]] == null) return {}; s += got[ks[i]]; }
-  try { return JSON.parse(s) || {}; } catch (e) { return {}; }
+  const m = gxWoIdStore_(), o = {};
+  Object.keys(m).forEach(function (k) { if (Array.isArray(m[k]) && m[k][0]) o[k] = m[k][0]; });
+  return o;
+}
+// Ids of work orders the list no longer holds (Closed, Cancelled): read one by one from GX One's /work-orders/<WO number>.
+// Answers { "WWR-…": id } for the ones found and keeps them. Used by the schedule API (schedule.gs) only.
+function gxWoIdFetch_(nos) {
+  if (!nos || !nos.length || gxWoMode_() === 'off') return {};
+  const map = gxWoMap_(), want = nos.map(function (x) { return String(x).toUpperCase(); }), got = gxWoMany_(want), out = {};
+  got.forEach(function (b, i) {
+    const o = b && gxWoRaw_(b, want[i]), id = o ? gxWoPick_(o, 'id', map) : '';
+    if (id && id.length <= 80) out[want[i]] = id;
+  });
+  if (Object.keys(out).length) gxWoIdMerge_(out);
+  return out;
 }
 function gxWoRefresh_(old) {
   const at = Date.now(), since = gxWoSince_(), map = gxWoMap_(), all = gxWoReadOpen_(gxWoFetch_, map, GX_WO_BUDGET, since), nz = gxWoNormalize_(all.raw, map);

@@ -15,8 +15,8 @@ Apps Script tidak bisa membaca header HTTP. Karena itu ada **gateway** kecil (Cl
 1. Upload isi zip ke GitHub seperti biasa.
 2. Apps Script proxy:
    - ganti isi file **roles** dengan `apps-script/roles.gs` (baris pertama `LIVE26`)
-   - ganti isi file **schedule** dengan `apps-script/schedule.gs` (baris pertama `LIVE30`; kalau belum ada: **+ → Script**, nama `schedule`)
-   - ganti isi file **wo** dengan `apps-script/wo.gs` (baris pertama `LIVE30`): menyimpan `id` WO dari GX One
+   - ganti isi file **schedule** dengan `apps-script/schedule.gs` (baris pertama `LIVE31`; kalau belum ada: **+ → Script**, nama `schedule`)
+   - ganti isi file **wo** dengan `apps-script/wo.gs` (baris pertama `LIVE31`): menyimpan `id` WO dari GX One, termasuk WO yang sudah Closed
    - Cmd + S
 3. **Deploy → Manage deployments → Edit → New version → Deploy.** URL web app tetap sama.
 4. Pilih file **schedule**, fungsi **gxScheduleKey** → **Run**. Log menampilkan `GX_SCHEDULE_KEY`. Itu token untuk GX One.
@@ -56,14 +56,15 @@ curl --request GET '{{baseUrl}}/api/v1/work-orders/:woNumber' --header 'Authoriz
 
 | Parameter | Contoh | Arti |
 | --- | --- | --- |
-| `date` | `02/12/2026` atau `2026-12-02` | Tanggal jadwal. Default: hari ini (WITA). WO kemarin yang belum selesai (check-out belum ada) ikut tampil dengan `ids.carriedOver: true` |
+| `date` | `02/12/2026` atau `2026-12-02` | Tanggal list IDS. Default: hari ini (WITA). Hanya WO yang ada di route team pada list IDS tanggal itu |
 | `typeCodes` | `WWR,WCM` | Jenis WO. Default: keduanya |
 | `companyOffice` | `Bali` | Cabang (cukup sebagian nama) |
 | `employeeId` | `GX0101` | Hanya rute team tempat teknisi ini terhubung, ditambah WO yang ditugaskan ke dia di GX One |
 | `team` | `3` | Nomor team di IDS |
 | `status` | `scheduled,onway` | Kode `ids.status.code`, pisahkan dengan koma |
-| `includeDeferred` | `false` | Tanpa WO H+1. Default: ikut |
+| `includeDeferred` | `true` | Ikut WO H+1 (ditunda ke hari berikutnya). Default: tidak |
 | `includeCancelled` | `true` | Ikut WO yang dibatalkan di IDS. Default: tidak |
+| `includeCarriedOver` | `true` | Ikut WO list kemarin yang belum check-out, dengan `ids.carriedOver: true`. Default: tidak |
 | `page`, `limit` | `1`, `100` | Halaman. `limit` maksimal 500 |
 
 Contoh rute satu teknisi hari ini:
@@ -72,7 +73,18 @@ Contoh rute satu teknisi hari ini:
 curl --request GET '{{baseUrl}}/api/v1/work-orders?employeeId=GX0101' --header 'Authorization: {{ids_token}}'
 ```
 
-Urutan hasil: per jenis, per cabang, per team, lalu nomor urut. WO H+1 di akhir, lalu WO kemarin yang belum selesai.
+Urutan hasil: per jenis, per cabang, per team, lalu nomor urut. Kalau diminta: WO H+1 dan WO batal di akhir, lalu WO kemarin yang belum selesai.
+
+### Aturan tanggal (LIVE31)
+
+- Satu WO masuk daftar tanggal X kalau WO itu ada di **route team** pada list IDS tanggal X. WO H+1, WO batal, dan WO kemarin yang belum selesai tidak ikut, kecuali diminta lewat parameter di atas.
+- WO yang check-in-nya terjadi sebelum tanggal X tidak dihitung sebagai pekerjaan tanggal X.
+- `startDate` = tanggal mulai kerja (check-in, atau ETA kalau belum check-in). `endDate` = tanggal selesai (check-out, atau perkiraan selesai). Biasanya sama. `endDate` hanya jatuh di hari berikutnya kalau pekerjaannya memang lewat tengah malam. Untuk WO H+1, keduanya = hari berikutnya (hari paling cepat bisa dikerjakan).
+- Jadwal satu hari **dikunci** setelah jam kerja hari itu selesai (19:00 waktu lokal, atau 60 menit setelah shift terakhir selesai kalau lebih malam). Setelah itu, plan besok yang disusun dispatcher di board hari ini tidak lagi menimpa daftar hari ini. Check-in dan check-out WO hari itu tetap diperbarui.
+
+### Cari satu WO
+
+`/work-orders/{woNumber}` dengan `date`: hanya list IDS tanggal itu (termasuk H+1 dan batal). Tanpa `date`: dicari di hari ini, besok, lalu 3 hari ke belakang, supaya WO yang sudah Closed masih bisa ditelusuri. 404 kalau tidak ada di mana pun.
 
 ## 3. Bentuk jawaban
 
@@ -102,7 +114,7 @@ Urutan hasil: per jenis, per cabang, per team, lalu nomor urut. WO H+1 di akhir,
   "area": "Kerobokan Kelod",
   "date": "02/12/2026",
   "startDate": "02/12/2026",
-  "endDate": "03/12/2026",
+  "endDate": "02/12/2026",
   "createdAt": "02/12/2026 07:12:00",
   "latitude": -8.6512,
   "longitude": 115.1634,
@@ -122,7 +134,7 @@ Urutan hasil: per jenis, per cabang, per team, lalu nomor urut. WO H+1 di akhir,
   "ids": {
     "date": "02/12/2026",
     "startDate": "02/12/2026",
-    "endDate": "03/12/2026",
+    "endDate": "02/12/2026",
     "startAt": "02/12/2026 10:31:00",
     "endAt": "02/12/2026 11:16:00",
     "carriedOver": false,
@@ -168,8 +180,8 @@ Urutan hasil: per jenis, per cabang, per team, lalu nomor urut. WO H+1 di akhir,
 
 Tambahan:
 
-- `id`: ID work order di GX One (contoh `127001-91d4f719-…`). `null` kalau proxy belum membaca WO itu dari GX One (misalnya cache proxy baru kosong); isi lagi setelah pembacaan GX One berikutnya.
-- `startDate`, `endDate`: rentang hari pengerjaan. `startDate` = tanggal jadwal IDS, `endDate` = hari berikutnya (H+1), supaya pekerjaan yang mulai malam dan selesai lewat tengah malam tetap tampil di aplikasi teknisi.
+- `id`: ID work order di GX One (contoh `127001-91d4f719-…`), dipakai GX One untuk menelusuri history WO. Mulai LIVE31 tetap terisi setelah WO **Closed**: ID disimpan di snapshot jadwal begitu pertama kali diketahui. WO yang ID-nya belum pernah terbaca (misalnya sudah Closed sebelum masuk list) dibaca sekali dari GX One (`/work-orders/{woNumber}`). `null` hanya kalau GX One sendiri tidak mengenal nomor itu; dicoba lagi paling cepat 15 menit kemudian.
+- `startDate`, `endDate`: tanggal mulai dan selesai pekerjaan, lihat Aturan tanggal.
 - `serviceLocation.userId` (user ID pelanggan) dan `technicians` (teknisi team IDS, urut sesuai team).
 
 ### Blok `ids`
@@ -177,9 +189,9 @@ Tambahan:
 | Field | Arti |
 | --- | --- |
 | `date` | Tanggal jadwal |
-| `startDate`, `endDate` | Sama dengan `startDate` dan `endDate` di luar blok: tanggal jadwal dan H+1 |
+| `startDate`, `endDate` | Sama dengan `startDate` dan `endDate` di luar blok: tanggal mulai dan selesai pekerjaan |
 | `startAt`, `endAt` | Jam mulai (check-in, atau ETA kalau belum check-in) dan jam selesai (check-out, atau perkiraan selesai). Bisa jatuh di tanggal `endDate` |
-| `carriedOver` | `true` = WO dari jadwal kemarin yang belum selesai (lewat tengah malam), ikut tampil di jadwal hari ini |
+| `carriedOver` | `true` = WO dari list kemarin yang belum check-out. Hanya muncul dengan `includeCarriedOver=true` |
 | `status.code` | `scheduled` terjadwal · `late` lewat ETA belum check-in · `onway` dalam perjalanan · `onsite` di lokasi · `done` selesai · `mass` tertunda gangguan massal · `break` tertunda istirahat · `resched` pelanggan minta jadwal ulang · `next` ditunda H+1 · `cancel` dibatalkan di IDS |
 | `sequence`, `totalStops` | Urutan kunjungan dalam team, dan jumlah stop team itu |
 | `jobsBefore` | WO sebelum ini yang belum selesai |

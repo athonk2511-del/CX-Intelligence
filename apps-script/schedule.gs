@@ -1,4 +1,4 @@
-/* VERSI: LIVE30 (2026-12-04) */
+/* VERSI: LIVE31 (2026-12-11) */
 /* CX Intelligence — IDS schedule API for GX One and the GX Technician app.
  *
  * Add this file to the proxy project (+ → Script, name it "schedule"). It needs roles.gs LIVE23. See SCHEDULE_API.md.
@@ -20,7 +20,18 @@
  * Script properties used:
  *   GX_SCHEDULE_KEY   Secret key for GX One. Made by gxScheduleKey() (run it once in the editor).
  *   GX_SCHEDULE_FILE  Drive file that keeps the last snapshots when the cache is emptied. Made by this file.
+ *
+ * LIVE31 (requests of the GX One team; the IDS screens and what they send are unchanged):
+ *   - id: GX One's id is kept in each snapshot (rec.ids) when it is first known, so it stays after the WO is Closed. A WO
+ *     whose id is still unknown is looked up once on GX One (/work-orders/<WO number>, wo.gs gxWoIdFetch_).
+ *   - date: the list of a date holds only the work orders in the team routes of that date's IDS list. H+1, cancelled and
+ *     unfinished work of the day before are left out unless asked (includeDeferred / includeCancelled / includeCarriedOver).
+ *     startDate and endDate are the days of the real (or planned) start and finish, not "the date and the day after".
+ *   - A day's list is frozen after the work of that day (19:00 local, or 60 min after the latest shift end): a plan made
+ *     that evening for the next day on the same board no longer replaces it. Check-in and check-out still update it.
  */
+const GX_SCH_ID_FETCH = 20;          // missing GX One ids looked up per API call
+const GX_SCH_FREEZE_MIN = 19 * 60;   // a day's list is frozen from this local time (or 60 min after the latest shift end)
 const GX_SCH_TYPES = { WWR: 'Wiredown', WCM: 'Maintenance' };
 const GX_SCH_PART = 90000;           // characters per cache entry
 const GX_SCH_FRESH_MIN = 30;         // today's snapshot older than this is marked fresh: false
@@ -99,12 +110,18 @@ function gxSchedPost_(user, req) {
   if (!gxIdsCanUse_(user, type) || user.role === 'viewer') return gxJson_({ error: 'UNAUTHORIZED' });
   const branch = String(req.branch || '').slice(0, 80), date = String(req.date || '').slice(0, 10);
   if (!branch || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !req.snap || typeof req.snap !== 'object') return gxJson_({ error: 'Bad schedule snapshot' });
-  const snap = gxSchClean_(req.snap), body = JSON.stringify(snap), id = type + '|' + branch + '|' + date;
+  const id = type + '|' + branch + '|' + date;
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    const old = gxSchLoad_(type, branch, date), changed = !old || JSON.stringify(old.snap) !== body;
-    const rec = { at: Date.now(), by: user.name, snap: snap };
+    const old = gxSchLoad_(type, branch, date), now = Date.now();
+    let snap = gxSchClean_(req.snap);
+    const frozen = !!(old && old.snap && gxSchFrozen_(branch, date, old.snap, now));
+    if (frozen) snap = gxSchMerge_(old.snap, snap);
+    const ids = gxSchIdsFor_(snap, old && old.ids), body = JSON.stringify(snap);
+    const changed = !old || JSON.stringify(old.snap) !== body || JSON.stringify(old.ids || {}) !== JSON.stringify(ids);
+    const rec = { at: now, by: user.name, snap: snap, ids: ids };
+    if (frozen) rec.frozen = true;
     gxSchCachePut_(gxSchKey_(type, branch, date), JSON.stringify(rec));
     const idx = gxSchIndex_(); idx[id] = rec.at;
     const keep = Utilities.formatDate(new Date(Date.now() - GX_SCH_DAYS * 86400000), 'Asia/Makassar', 'yyyy-MM-dd');
@@ -117,6 +134,49 @@ function gxSchedPost_(user, req) {
     }
     return gxJson_({ sched: { ok: true, changed: changed, rows: snap.rows.length } });
   } finally { lock.releaseLock(); }
+}
+// GX One ids of the work orders of a snapshot: the ones it already had (a Closed WO keeps its id), plus the ones wo.gs knows now.
+function gxSchIdsFor_(snap, had) {
+  const live = typeof gxWoIds_ === 'function' ? (function () { try { return gxWoIds_() || {}; } catch (e) { return {}; } })() : {};
+  const out = {}, old = had || {};
+  [].concat(snap.rows || [], snap.next || [], snap.cx || []).forEach(function (r) {
+    const k = String(r.wo || '').toUpperCase(), v = old[k] || live[k];
+    if (k && v) out[k] = String(v).slice(0, 80);
+  });
+  return out;
+}
+// Local midnight of an ISO day, in ms.
+function gxSchMidnight_(iso, branch) {
+  const p = String(iso).split('-'), off = gxSchTz_(branch)[0] === 'Asia/Jakarta' ? 7 : 8;
+  return Date.UTC(+p[0], +p[1] - 1, +p[2]) - off * 3600000;
+}
+// True once the work of that day is over: the list of that day stays as it was worked.
+function gxSchFrozen_(branch, date, snap, now) {
+  const today = Utilities.formatDate(new Date(now), gxSchTz_(branch)[0], 'yyyy-MM-dd');
+  if (date < today) return true;
+  if (date > today) return false;
+  let at = gxSchMidnight_(date, branch) + GX_SCH_FREEZE_MIN * 60000;
+  (snap.teams || []).forEach(function (t) { if (t && t.e != null && t.e + 3600000 > at) at = t.e + 3600000; });
+  return now >= at;
+}
+// Frozen day: keep its teams, routes, H+1 and cancelled list. Only progress of its own work orders is taken from the new
+// snapshot (check-in, check-out, technician status, GX One status). New work orders (the next day's plan) are not added.
+function gxSchMerge_(was, now) {
+  const by = {}, U = v => String(v || '').toUpperCase();
+  (now.rows || []).forEach(function (r) { by[U(r.wo)] = r; });
+  const rows = (was.rows || []).map(function (r) {
+    const n = by[U(r.wo)];
+    if (!n) return r;
+    const x = Object.assign({}, r);
+    if (n.ci != null) x.ci = n.ci;
+    if (n.co != null) x.co = n.co;
+    if (x.co != null) x.code = 'done';
+    else if (n.ci != null) x.code = n.code;
+    if (n.gs) x.gs = n.gs;
+    if (n.rep) x.rep = n.rep;
+    return x;
+  });
+  return Object.assign({}, was, { rows: rows });
 }
 
 /* ---------- GET: the schedule in the shape of the GX One work-order API ---------- */
@@ -134,8 +194,15 @@ function gxSchItem_(type, branch, date, rec, r, now, woIds) {
   const prev = r.prev ? (rec.snap.rows || []).filter(function (x) { return x.wo === r.prev; })[0] : null;
   const ll = (a, b) => a != null && b != null ? { latitude: a, longitude: b } : { latitude: null, longitude: null };
   const conf = GX_SCH_CONF[r.conf] || GX_SCH_CONF.none, start = r.ci != null ? r.ci : r.eta, finish = r.co != null ? r.co : r.end;
+  // Days of the work itself: the day of the start (check-in, else ETA) and of the finish (check-out, else planned finish).
+  // An H+1 row is not worked on this date: its earliest day is the next one. A cancelled row keeps the list date.
+  const dIso = ms => gxSchFmt_(ms, tz[0], 'yyyy-MM-dd');
+  let sIso = date, eIso = date;
+  if (r.code === 'next') { sIso = eIso = gxSchAdd_(date, 1); }
+  else if (r.code !== 'cancel') { sIso = start != null ? dIso(start) : date; eIso = finish != null ? dIso(finish) : sIso; if (eIso < sIso) eIso = sIso; }
+  const k = String(r.wo || '').toUpperCase();
   return {
-    id: (woIds && woIds[String(r.wo || '').toUpperCase()]) || null,
+    id: (rec.ids && rec.ids[k]) || (woIds && woIds[k]) || null,
     number: r.wo,
     type: { code: type, name: GX_SCH_TYPES[type] },
     status: { name: r.gs || null },
@@ -146,8 +213,8 @@ function gxSchItem_(type, branch, date, rec, r, now, woIds) {
     companyOffice: { name: /^globalxtreme\b/i.test(branch) ? branch : 'GlobalXtreme ' + branch },
     area: r.area || null,
     date: r.dow ? gxSchDay_(r.dow) : null,
-    startDate: gxSchDay_(date),
-    endDate: gxSchDay_(gxSchAdd_(date, 1)),
+    startDate: gxSchDay_(sIso),
+    endDate: gxSchDay_(eIso),
     createdAt: r.t ? f(r.t) : null,
     latitude: r.lat, longitude: r.lng,
     serviceLocation: { circuitId: r.cid || null, userId: r.uid || null, holderName: r.nm || null, packageName: r.vari || null,
@@ -156,8 +223,8 @@ function gxSchItem_(type, branch, date, rec, r, now, woIds) {
     technicians: techs,
     ids: {
       date: gxSchDay_(date),
-      startDate: gxSchDay_(date),
-      endDate: gxSchDay_(gxSchAdd_(date, 1)),
+      startDate: gxSchDay_(sIso),
+      endDate: gxSchDay_(eIso),
       startAt: start != null ? f(start) : null,
       endAt: finish != null ? f(finish) : null,
       carriedOver: false,
@@ -191,32 +258,71 @@ function gxSchItem_(type, branch, date, rec, r, now, woIds) {
     },
   };
 }
-// All work orders of the snapshots of one day, in route order. Work orders of the day before that are not finished yet
-// (work that runs past midnight) follow, with ids.carriedOver: true, unless the day itself already has them.
-function gxSchAll_(date, now) {
-  const idx = gxSchIndex_(), out = [], seen = {}, prev = gxSchAdd_(date, -1);
-  const woIds = typeof gxWoIds_ === 'function' ? gxWoIds_() : {};
+// The work orders of the IDS list of one day, in route order (team, then sequence).
+// opt.deferred: add H+1 rows. opt.cancelled: add cancelled rows. opt.carried: add the unfinished work of the day before
+// (ids.carriedOver: true), unless the day itself already has it. By default only the team routes of that date.
+// A route row that was started on an earlier day (check-in before this date) is not work of this date and is left out.
+function gxSchAll_(date, now, opt) {
+  const o = opt || {}, idx = gxSchIndex_(), out = [], seen = {}, prev = gxSchAdd_(date, -1);
+  const woIds = typeof gxWoIds_ === 'function' ? (function () { try { return gxWoIds_() || {}; } catch (e) { return {}; } })() : {};
   const day = function (d, carry) {
     Object.keys(idx).sort().forEach(function (k) {
       const p = k.split('|'); if (p[2] !== d) return;
       const rec = gxSchLoad_(p[0], p[1], p[2]); if (!rec || !rec.snap) return;
       const S = rec.snap, add = function (r) {
         const key = p[0] + '|' + String(r.wo || '').toUpperCase();
-        if (carry && (seen[key] || GX_SCH_OPEN.indexOf(r.code) === -1 || r.co != null)) return;
-        seen[key] = true;
+        if (seen[key]) return;
+        if (carry && (GX_SCH_OPEN.indexOf(r.code) === -1 || r.co != null)) return;
         const x = gxSchItem_(p[0], p[1], d, rec, r, now, woIds);
+        if (!carry && r.code !== 'next' && r.code !== 'cancel' && gxSchIso_(x.startDate) < d) return;
+        seen[key] = true;
+        x._snap = k;
         if (carry) x.ids.carriedOver = true;
         out.push(x);
       };
       (S.rows || []).slice().sort(function (a, b) { return a.team - b.team || a.seq - b.seq; }).forEach(add);
       if (carry) return;
-      (S.next || []).forEach(add);
-      (S.cx || []).forEach(add);
+      if (o.deferred) (S.next || []).forEach(add);
+      if (o.cancelled) (S.cx || []).forEach(add);
     });
   };
   day(date, false);
-  day(prev, true);
+  if (o.carried) day(prev, true);
   return out;
+}
+function gxSchIso_(dmy) { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(dmy || '')); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; }
+// Fills id: null of the answered work orders. Each WO is looked up on GX One at most once per 15 minutes; a found id is kept
+// in its snapshot (cache and Drive), so it stays when the WO is Closed. Removes the helper field _snap.
+function gxSchFillIds_(items) {
+  const c = CacheService.getScriptCache(), want = [], seen = {};
+  items.forEach(function (x) {
+    const k = String(x.number || '').toUpperCase();
+    if (!x.id && /^[A-Z]{3}-/.test(k) && !seen[k] && !c.get('gxsch_noid_' + k) && want.length < GX_SCH_ID_FETCH) { seen[k] = true; want.push(k); }
+  });
+  let got = {};
+  if (want.length && typeof gxWoIdFetch_ === 'function') { try { got = gxWoIdFetch_(want) || {}; } catch (e) { got = {}; } }
+  want.forEach(function (k) { if (!got[k]) c.put('gxsch_noid_' + k, '1', 900); });
+  const bySnap = {};
+  items.forEach(function (x) {
+    const k = String(x.number || '').toUpperCase();
+    if (!x.id && got[k]) { x.id = got[k]; if (x._snap) (bySnap[x._snap] = bySnap[x._snap] || {})[k] = got[k]; }
+    delete x._snap;
+  });
+  const keys = Object.keys(bySnap);
+  if (!keys.length) return;
+  const lock = LockService.getScriptLock();
+  try { lock.waitLock(10000); } catch (e) { return; }
+  try {
+    const all = gxSchDriveAll_();
+    let drive = false;
+    keys.forEach(function (sk) {
+      const p = sk.split('|'), rec = gxSchLoad_(p[0], p[1], p[2]); if (!rec) return;
+      rec.ids = Object.assign({}, rec.ids || {}, bySnap[sk]);
+      gxSchCachePut_(gxSchKey_(p[0], p[1], p[2]), JSON.stringify(rec));
+      if (all[sk]) { all[sk].ids = Object.assign({}, all[sk].ids || {}, bySnap[sk]); drive = true; }
+    });
+    if (drive) gxSchFile_().setContent(JSON.stringify(all));
+  } finally { lock.releaseLock(); }
 }
 function gxSchOut_(code, message, result, pagination) {
   const o = { status: { code: code, message: message }, result: result };
@@ -249,12 +355,24 @@ function gxSchedApi_(e) {
   const number = seg[0] === 'work-orders' && seg[1] && seg[1] !== 'cid' ? decodeURIComponent(seg[1]) : String(p.number || p.woNumber || '');
   const date = gxSchDate_(p.date, now);
   if (!date) return gxSchOut_(400, 'date must be dd/MM/yyyy or yyyy-MM-dd', null);
-  const norm = v => String(v == null ? '' : v).replace(/\s+/g, '').toLowerCase();
-  let list = gxSchAll_(date, now);
+  const norm = v => String(v == null ? '' : v).replace(/\s+/g, '').toLowerCase(), yes = v => String(v).toLowerCase() === 'true';
+  const opt = { deferred: yes(p.includeDeferred), cancelled: yes(p.includeCancelled), carried: yes(p.includeCarriedOver) };
   if (number) {
-    const hit = list.filter(function (x) { return norm(x.number) === norm(number); })[0];
-    return hit ? gxSchOut_(200, 'OK', hit) : gxSchOut_(404, 'Work order ' + number + ' is not in the IDS schedule of ' + gxSchDay_(date), null);
+    // One WO: with a date, only that date's list (H+1 and cancelled rows included). Without a date: today, then tomorrow,
+    // then the earlier days still kept, so a Closed WO of the last days can still be traced. A route row wins over H+1.
+    const dates = String(p.date || '').trim() ? [date] : [date, gxSchAdd_(date, 1)].concat([1, 2, 3].map(function (n) { return gxSchAdd_(date, -n); }));
+    let hit = null, weak = null;
+    for (let i = 0; i < dates.length && !hit; i++) {
+      gxSchAll_(dates[i], now, { deferred: true, cancelled: true, carried: opt.carried }).forEach(function (x) {
+        if (norm(x.number) !== norm(number)) return;
+        if (x.ids.status.code === 'next' || x.ids.status.code === 'cancel') { if (!weak) weak = x; } else if (!hit) hit = x;
+      });
+    }
+    hit = hit || weak;
+    if (hit) gxSchFillIds_([hit]);
+    return hit ? gxSchOut_(200, 'OK', hit) : gxSchOut_(404, 'Work order ' + number + ' is not in the IDS schedule of ' + (dates.length > 1 ? 'the last days' : gxSchDay_(date)), null);
   }
+  let list = gxSchAll_(date, now, opt);
   if (cid) list = list.filter(function (x) { return norm(x.serviceLocation.circuitId) === norm(cid); });
   const types = String(p.typeCodes || p.type || '').toUpperCase().split(',').map(function (x) { return x.trim(); }).filter(Boolean);
   if (types.length) list = list.filter(function (x) { return types.indexOf(x.type.code) !== -1; });
@@ -266,10 +384,10 @@ function gxSchedApi_(e) {
   if (p.team) list = list.filter(function (x) { return x.ids.team && String(x.ids.team.number) === String(p.team); });
   const st = String(p.status || '').toLowerCase().split(',').map(function (x) { return x.trim(); }).filter(Boolean);
   if (st.length) list = list.filter(function (x) { return st.indexOf(x.ids.status.code) !== -1; });
-  if (String(p.includeDeferred) === 'false') list = list.filter(function (x) { return x.ids.status.code !== 'next'; });
-  if (String(p.includeCancelled) !== 'true') list = list.filter(function (x) { return x.ids.status.code !== 'cancel'; });
   const limit = Math.max(1, Math.min(500, Math.round(+p.limit || 100))), page = Math.max(1, Math.round(+p.page || 1)), total = list.length;
-  return gxSchOut_(200, total ? 'OK' : 'No work orders in the IDS schedule for this query', list.slice((page - 1) * limit, page * limit),
+  const part = list.slice((page - 1) * limit, page * limit);
+  gxSchFillIds_(part);
+  return gxSchOut_(200, total ? 'OK' : 'No work orders in the IDS schedule for this query', part,
     { page: page, limit: limit, total: total, totalPage: Math.ceil(total / limit) });
 }
 

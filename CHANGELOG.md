@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-11 (API jadwal IDS untuk GX One: id WO Closed dan filter tanggal, schedule.gs dan wo.gs LIVE31)
+
+Permintaan tim IT GX One. Tampilan dan perilaku IDS di dashboard tidak berubah; yang berubah hanya API untuk GX One.
+
+### Fixed
+
+- `id` WO menjadi `null` setelah WO Closed. Penyebabnya: proxy hanya membaca WO yang masih open dari GX One, dan setiap pembacaan mengganti seluruh daftar ID, jadi WO yang sudah Closed kehilangan ID-nya. Sekarang ID disimpan di snapshot jadwal begitu pertama kali diketahui (ikut tersimpan di Drive), daftar ID di cache digabung (bukan diganti) dan disimpan 7 hari setelah WO terakhir terlihat, dan WO yang ID-nya belum pernah terbaca dibaca sekali dari GX One `/work-orders/{woNumber}`.
+- Filter `date` memunculkan pekerjaan dari tanggal lain. Ada empat sumber: WO H+1 ikut secara default, WO kemarin yang belum check-out ikut secara default (`carriedOver`), `endDate` selalu diisi hari berikutnya sehingga setiap WO terlihat masuk dua hari kalau GX One memfilter memakai rentang `startDate`–`endDate`, dan plan besok yang disusun dispatcher di board hari ini pada malam hari menimpa daftar hari ini. Sekarang:
+  - daftar tanggal X hanya berisi WO di route team pada list IDS tanggal X;
+  - WO H+1, WO batal, dan sisa kemarin hanya ikut kalau diminta (`includeDeferred=true`, `includeCancelled=true`, `includeCarriedOver=true`);
+  - `startDate` dan `endDate` adalah tanggal mulai dan selesai pekerjaan itu sendiri, jadi `endDate` hanya jatuh di hari berikutnya kalau pekerjaannya memang lewat tengah malam;
+  - WO yang check-in-nya sebelum tanggal X tidak dihitung sebagai pekerjaan tanggal X;
+  - daftar satu hari dikunci setelah 19:00 waktu lokal (atau 60 menit setelah shift terakhir selesai). Setelah itu hanya check-in, check-out dan status GX One WO hari itu yang diperbarui.
+- `/work-orders/{woNumber}` tanpa `date` sekarang mencari di hari ini, besok, lalu 3 hari ke belakang, supaya WO yang sudah Closed masih bisa ditelusuri.
+
+### Perlu diperhatikan tim GX One
+
+- Default `includeDeferred` berubah dari `true` menjadi `false`, dan WO kemarin yang belum selesai tidak lagi ikut otomatis. Kalau aplikasi GX One masih membutuhkannya, tambahkan parameternya.
+- Endpoint, header, token, dan bentuk jawaban tetap sama. Gateway dan nginx tidak perlu diubah.
+
 ## 2026-12-09 b (Role management: pesan error yang sebenarnya, roles.gs LIVE29)
 
 ### Fixed
