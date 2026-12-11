@@ -1,4 +1,4 @@
-/* VERSI: LIVE31 (2026-12-11) */
+/* VERSI: LIVE32 (2026-12-11) */
 /* CX Intelligence — live work orders from GX One for the IDS.
  *
  * Add this file to the proxy project (Apps Script editor → + → Script, name it "wo"). See WO_LIVE_SETUP.md.
@@ -15,6 +15,12 @@
  *   GX_WO_DAYS    Optional: open work orders created in the last so many days are read. Default 60 (more than the IDS max age).
  *   GX_WO_MAP     Optional JSON that overrides the field mapping, for example
  *                 {"wo":"number","cid":"customer.cid","status":"status.name","statusValues":{"3":"In Progress"}}
+ *   GX_WO_PARALLEL  Optional "off": read GX One one page at a time again (as before LIVE32).
+ *
+ * LIVE32 (speed): the pages of the six lists are asked in parallel (page 1 of every list at once, then up to
+ * GX_WO_BATCH pages of a list at once), and the work orders that left the list are confirmed in parallel too. A screen that
+ * opens or presses Re-sync asks with fast=1: it gets the snapshot that is there at once and never waits for a read of
+ * GX One; its next poll, a moment later and in the background, brings the newer one.
  */
 const GX_WO_URL = 'https://api.globalxtreme-gateway.net/api/partner/v3/work-orders';
 const GX_WO_TTL = 55;              // seconds one snapshot is shared by every screen
@@ -27,6 +33,8 @@ const GX_WO_CONFIRM = 25;          // work orders that left the list, confirmed 
 const GX_WO_MAX_PAGES = 40;
 const GX_WO_BUDGET = 150000;       // ms for one full read
 const GX_WO_MENUS = ['map', 'dispatch', 'dispatchWcm'];
+const GX_WO_BATCH = 3;             // pages of one list asked at once
+const GX_WO_FAST_MAX = 30 * 60000; // fast=1 answers a snapshot up to this old without reading GX One
 
 // Where each value may be found. The first path that holds a value wins; GX_WO_MAP puts its own path in front.
 // Paths without a dot also match the snake_case / camelCase spelling of the same name.
@@ -192,10 +200,40 @@ function gxWoReadAll_(get, map, budget, since) {
 }
 // The open work orders: one list per type and status, so a filter GX One would ignore is seen at once. get(type, status
 // id, page) answers a parsed body. Every list is complete, or the whole read is refused.
-function gxWoReadOpen_(get, map, budget, since) {
+// many (optional): many([[type, status id, page], ...]) answers [{ b: body } or { e: error }, ...] in the same order, read in
+// parallel. Page 1 of every list is asked at once; a page that is not there yet is asked with the next GX_WO_BATCH - 1 pages
+// of its list (never past the last page GX One gave). gxWoReadAll_ itself still reads the pages in order, so where it stops
+// and what it checks are the same as with get.
+function gxWoReadOpen_(get, map, budget, since, many) {
   const t0 = Date.now(), by = {}, out = { raw: [], complete: true, pages: 0, total: 0, issues: [], lists: [] };
+  const pre = {}, last = {}, K = (ty, sid, p) => ty + '|' + sid + '|' + p;
+  const keep = function (asks) {
+    const got = many(asks);
+    asks.forEach(function (a, i) {
+      const g = got[i] || { e: new Error('GX One gave no answer.') };
+      pre[K(a[0], a[1], a[2])] = g;
+      if (g.b && a[2] === 1) { const pg = gxWoPaging_(g.b), n = pg.pages != null ? pg.pages : pg.total != null && pg.total >= 0 ? Math.max(1, Math.ceil(pg.total / GX_WO_LIMIT)) : null; if (n != null) last[a[0] + '|' + a[1]] = n; }
+    });
+  };
+  if (many) {
+    const first = []; GX_WO_TYPES.forEach(function (ty) { Object.keys(GX_WO_OPEN).forEach(function (sid) { first.push([ty, sid, 1]); }); });
+    keep(first);
+  }
+  const from = function (ty, sid) {
+    if (!many) return function (p) { return get(ty, sid, p); };
+    return function (p) {
+      if (!pre[K(ty, sid, p)]) {
+        const n = last[ty + '|' + sid], asks = [];
+        for (let q = p; q < p + GX_WO_BATCH && (n == null || q <= n || q === p); q++) asks.push([ty, sid, q]);
+        keep(asks);
+      }
+      const g = pre[K(ty, sid, p)]; delete pre[K(ty, sid, p)];
+      if (g.e) throw g.e;
+      return g.b;
+    };
+  };
   GX_WO_TYPES.forEach(function (ty) { Object.keys(GX_WO_OPEN).forEach(function (sid) {
-    const r = gxWoReadAll_(function (p) { return get(ty, sid, p); }, map, Math.max(1, budget - (Date.now() - t0)), since);
+    const r = gxWoReadAll_(from(ty, sid), map, Math.max(1, budget - (Date.now() - t0)), since);
     // Older rows (some with numbers of an older system) are not for the IDS.
     if (since) r.raw = r.raw.filter(function (o) { return !(gxWoMs_(gxWoPick_(o, 'created', map)) < since); });
     const st = GX_WO_OPEN[sid], wrong = r.raw.filter(function (o) { return (gxWoText_(gxWoAt_(o, 'type.code')) || gxWoPick_(o, 'wo', map).slice(0, 3)).toUpperCase() !== ty || gxWoStatus_(gxWoPick_(o, 'status', map), map) !== st; }).length;
@@ -397,12 +435,24 @@ function gxWoListQuery_(ty, sid, page) {
   return 'limit=' + GX_WO_LIMIT + '&typeCodes=' + ty + '&statusIds=' + sid + (extra ? '&' + extra : '') + '&page=' + page;
 }
 function gxWoFetch_(ty, sid, page) { return gxWoCall_('', gxWoListQuery_(ty, sid, page), false); }
+function gxWoParallel_() { return gxWoProp_('GX_WO_PARALLEL').trim().toLowerCase() !== 'off'; }
+// Several pages of the lists at once: [[type, status id, page], ...] → [{ b } or { e }, ...].
+function gxWoFetchMany_(asks) { return gxWoCallMany_(asks.map(function (a) { return { path: '', query: gxWoListQuery_(a[0], a[1], a[2]), none: false }; })); }
 function gxWoOneRow_(map) {
   return function (no) { const r = gxWoLookup_({ no: no, path: '/' + no }, map, function (path, query) { return gxWoCall_(path, query, true); }); if (r.unread) throw new Error('unreadable'); return r.rows[0] || null; };
 }
 // One GET. path is '' (list), '/cid/<cid>' or '/<WO number>'. none = true: HTTP 404 means "nothing found" and answers null.
-function gxWoCall_(path, query, none) {
-  const r = UrlFetchApp.fetch(GX_WO_URL + path + (query ? '?' + query : ''), { method: 'get', headers: { Authorization: gxWoProp_('GX_WO_TOKEN'), Accept: 'application/json' }, muteHttpExceptions: true, followRedirects: false });
+function gxWoReq_(path, query) {
+  return { url: GX_WO_URL + path + (query ? '?' + query : ''), method: 'get', headers: { Authorization: gxWoProp_('GX_WO_TOKEN'), Accept: 'application/json' }, muteHttpExceptions: true, followRedirects: false };
+}
+function gxWoCall_(path, query, none) { const q = gxWoReq_(path, query); return gxWoParse_(UrlFetchApp.fetch(q.url, q), none); }
+// Several GETs at once: [{ path, query, none }] → [{ b: body or null } or { e: error }], same checks as gxWoCall_.
+function gxWoCallMany_(reqs) {
+  if (!reqs.length) return [];
+  const res = UrlFetchApp.fetchAll(reqs.map(function (q) { return gxWoReq_(q.path, q.query); }));
+  return res.map(function (r, i) { try { return { b: gxWoParse_(r, reqs[i].none) }; } catch (e) { return { e: e }; } });
+}
+function gxWoParse_(r, none) {
   const code = r.getResponseCode();
   let b = null;
   try { b = JSON.parse(r.getContentText()); } catch (e) {}
@@ -545,18 +595,47 @@ function gxWoIdFetch_(nos) {
   if (Object.keys(out).length) gxWoIdMerge_(out);
   return out;
 }
+// The work orders gxWoConfirm_ will ask one by one, in its order: in the last snapshot, not in the new list, not older than
+// since, not already Closed or Cancelled. Read in parallel beforehand (LIVE32).
+function gxWoConfirmAsk_(old, rows, since) {
+  const now = {}, out = [];
+  rows.forEach(function (r) { now[r[0]] = true; });
+  (old || []).forEach(function (r) {
+    if (out.length >= GX_WO_CONFIRM || now[r[0]] || (since && gxWoMs_(r[3]) < since) || r[2] === 'Closed' || r[2] === 'Cancelled') return;
+    out.push(r[0]);
+  });
+  return out;
+}
+function gxWoOneFrom_(pre, map) {
+  const slow = gxWoOneRow_(map);
+  return function (no) {
+    const g = pre[no];
+    if (!g) return slow(no);
+    if (g.e) throw g.e;
+    const r = gxWoLookup_({ no: no, path: '/' + no }, map, function () { return g.b; });
+    if (r.unread) throw new Error('unreadable');
+    return r.rows[0] || null;
+  };
+}
 function gxWoRefresh_(old) {
-  const at = Date.now(), since = gxWoSince_(), map = gxWoMap_(), all = gxWoReadOpen_(gxWoFetch_, map, GX_WO_BUDGET, since), nz = gxWoNormalize_(all.raw, map);
+  const at = Date.now(), since = gxWoSince_(), map = gxWoMap_(), par = gxWoParallel_();
+  const all = gxWoReadOpen_(gxWoFetch_, map, GX_WO_BUDGET, since, par ? gxWoFetchMany_ : null), nz = gxWoNormalize_(all.raw, map), tRead = Date.now() - at;
   const issues = all.issues.concat(nz.issues), P = PropertiesService.getScriptProperties();
   let last = null; try { last = JSON.parse(P.getProperty('GX_WO_LAST') || 'null'); } catch (e) {}
   // A bad read never replaces the last good one: the caller keeps it and shows the reason.
   if (!all.complete || issues.length) throw new Error(issues.join(' '));
   const fell = gxWoDrop_(last && last.n, nz.n);
   if (fell && (last.low || 0) < 2) { last.low = (last.low || 0) + 1; P.setProperty('GX_WO_LAST', JSON.stringify(last)); throw new Error('Suspicious list, not used yet: ' + fell + ' (read ' + last.low + ' of 3).'); }
-  const fix = gxWoConfirm_(old && old.rows, nz.rows, gxWoOneRow_(map), since, at, old && old.at);
+  let one = gxWoOneRow_(map);
+  if (par) {
+    const ask = gxWoConfirmAsk_(old && old.rows, nz.rows, since), pre = {};
+    try { gxWoCallMany_(ask.map(function (no) { return { path: '/' + no, query: '', none: true }; })).forEach(function (g, i) { pre[ask[i]] = g; }); } catch (e) {}
+    one = gxWoOneFrom_(pre, map);
+  }
+  const fix = gxWoConfirm_(old && old.rows, nz.rows, one, since, at, old && old.at);
   gxWoDetails_(old && old.rows, fix.rows, gxWoMany_, at);
   if (!last || last.low || last.n.WWR !== nz.n.WWR || last.n.WCM !== nz.n.WCM) P.setProperty('GX_WO_LAST', JSON.stringify({ n: nz.n }));
-  const h = { at: at, since: since, hash: gxWoHash_(JSON.stringify(fix.rows)), counts: nz.n, pages: all.pages };
+  const h = { at: at, since: since, hash: gxWoHash_(JSON.stringify(fix.rows)), counts: nz.n, pages: all.pages, ms: Date.now() - at, msList: tRead };
   gxWoSave_(h, fix.rows);
   try { gxWoIdSave_(all.raw, map); } catch (e) {}
   h.rows = fix.rows;
@@ -570,7 +649,9 @@ function gxWoGet_(user, p) {
   const c = CacheService.getScriptCache();
   let s = gxWoLoad_(), problem = c.get('gxwo_err') || '';
   const ttl = GX_WO_TTL * Math.max(1, Math.ceil(((s && s.pages) || 1) / 20));
-  if (!problem && (!s || Date.now() - s.at > ttl * 1000)) {
+  // fast=1 (a screen opening, Re-sync): answer what is there; the screen's next poll reads GX One in the background.
+  const fast = String(p.fast || '') === '1' && s && Date.now() - s.at <= GX_WO_FAST_MAX;
+  if (!fast && !problem && (!s || Date.now() - s.at > ttl * 1000)) {
     // One reader at a time; the others answer the snapshot that is there (or wait for the first one).
     const lock = LockService.getScriptLock();
     if (!c.get('gxwo_busy') && lock.tryLock(s ? 200 : 5000)) {
@@ -586,7 +667,8 @@ function gxWoGet_(user, p) {
   }
   const out = { mode: mode, problem: problem || null };
   if (s) {
-    out.at = s.at; out.since = s.since; out.hash = s.hash; out.counts = s.counts;
+    out.at = s.at; out.since = s.since; out.hash = s.hash; out.counts = s.counts; out.readMs = s.ms != null ? s.ms : null;
+    out.stale = Date.now() - s.at > ttl * 1000;
     if (p.since && p.since === s.hash) out.same = true; else out.rows = s.rows;
   }
   return gxJson_({ wo: out });
@@ -652,5 +734,20 @@ function gxWoTest() {
   L.push('Without usable coordinates: ' + nz.rows.filter(function (r) { return r[11] == null; }).length + ' of ' + nz.rows.length + '; without name: ' + nz.rows.filter(function (r) { return !r[14]; }).length);
   const issues = all.issues.concat(nz.issues);
   L.push(issues.length ? 'PROBLEMS: ' + issues.join(' ') : 'OK: the IDS can use this data. Mode now: ' + gxWoMode_());
+  Logger.log(L.join('\n'));
+}
+
+// gxWoSpeedTest: reads the open lists twice, one page at a time and in parallel, and logs how long each took and whether
+// both gave the same work orders. Nothing is saved. Run it by hand in the editor (LIVE32).
+function gxWoSpeedTest() {
+  const map = gxWoMap_(), since = gxWoSince_(), L = [];
+  const key = r => r.raw.map(function (o) { return gxWoPick_(o, 'wo', map).toUpperCase(); }).sort().join(',');
+  let t = Date.now(); const a = gxWoReadOpen_(gxWoFetch_, map, GX_WO_BUDGET, since); const ta = Date.now() - t;
+  t = Date.now(); const b = gxWoReadOpen_(gxWoFetch_, map, GX_WO_BUDGET, since, gxWoFetchMany_); const tb = Date.now() - t;
+  L.push('One page at a time: ' + Math.round(ta / 100) / 10 + ' s, ' + a.pages + ' pages, ' + a.raw.length + ' WO, complete ' + a.complete);
+  L.push('Parallel:           ' + Math.round(tb / 100) / 10 + ' s, ' + b.pages + ' pages, ' + b.raw.length + ' WO, complete ' + b.complete);
+  L.push('Same work orders: ' + (key(a) === key(b) ? 'YES' : 'NO (WO may have changed between the two reads; run again)'));
+  const s = gxWoLoad_();
+  if (s && s.ms) L.push('Last full read of the shared snapshot: ' + Math.round(s.ms / 100) / 10 + ' s (lists ' + Math.round((s.msList || 0) / 100) / 10 + ' s).');
   Logger.log(L.join('\n'));
 }

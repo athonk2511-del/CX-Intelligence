@@ -363,12 +363,14 @@ const woModeSaved = () => { try { return localStorage.getItem(WO_MODE_STORE) || 
 let idsScreen = false;
 export function setIdsScreen(on) { idsScreen = !!on; }   // an IDS page is open: never reach for the CSV files from it
 export function woLiveInfo() { return woL; }
-export function woLiveGet() {
+// fast: a screen that opens or presses Re-sync takes the snapshot the proxy has at once (wo.gs LIVE32) instead of waiting
+// while the proxy reads GX One; woL.stale then tells the screen to poll again in the background.
+export function woLiveGet(fast) {
   if (!woLP) woLP = (async () => {
     const k = readKey();
     if (!useProxy() || !k) { woL = { ...woL, mode: 'off' }; return woL; }
     try {
-      const res = await fetch(`${PROXY_URL}?action=wo&key=${encodeURIComponent(k)}${woL.rows ? '&since=' + encodeURIComponent(woL.hash) : ''}`);
+      const res = await fetch(`${PROXY_URL}?action=wo&key=${encodeURIComponent(k)}${woL.rows ? '&since=' + encodeURIComponent(woL.hash) : ''}${fast ? '&fast=1' : ''}`);
       const text = await res.text();
       let j; try { j = JSON.parse(text); } catch (e) { throw new Error('The proxy did not answer the live work orders (HTTP ' + res.status + ').'); }
       const w = j && j.wo;
@@ -383,7 +385,7 @@ export function woLiveGet() {
         const rows = w.rows || (w.same && w.hash === woL.hash ? woL.rows : null);
         let last = woL.last || {};
         if (rows && woL.rows && w.hash !== woL.hash) { const c = woChanges(woL.rows, rows); last = { ...last }; ['WWR', 'WCM'].forEach(t => { if (c[t].add || c[t].done || c[t].upd) last[t] = { ...c[t], at: w.at }; }); }
-        woL = rows ? { mode, last, at: w.at, since: w.since || 0, hash: w.hash, rows, counts: w.counts || null, problem: w.problem || null, okAt: Date.now() } : { ...woL, mode, problem: w.problem || 'No live work orders yet.' };
+        woL = rows ? { mode, last, at: w.at, since: w.since || 0, hash: w.hash, rows, counts: w.counts || null, problem: w.problem || null, okAt: Date.now(), stale: !!w.stale, readMs: w.readMs || null } : { ...woL, mode, stale: !!w.stale, problem: w.problem || 'No live work orders yet.' };
       }
     } catch (e) { woL = { ...woL, mode: woL.mode || woModeSaved() || 'off', problem: (e && e.message) || 'failed' }; }
     return woL;
@@ -564,10 +566,10 @@ export function idsFromRows(live, prev) {
 }
 export function woLiveOn() { return (woL.mode || woModeSaved()) === 'live'; }
 // Data of the IDS pages: GX One only in live mode, the customer and work-order files otherwise.
-export async function loadIds() { const live = await woLiveGet(); return live.mode === 'live' ? idsFromRows(live) : loadMap(); }
+export async function loadIds() { const live = await woLiveGet(true); return live.mode === 'live' ? idsFromRows(live) : loadMap(); }
 // The period and branch lists for a screen that opens on an IDS page in live mode, where no ticket file is read.
 export async function idsIndex() {
-  const live = await woLiveGet(), d = new Date(), sort = d.getFullYear() * 12 + d.getMonth() + 1, n = new Map();
+  const live = await woLiveGet(true), d = new Date(), sort = d.getFullYear() * 12 + d.getMonth() + 1, n = new Map();
   if (live.mode !== 'live') return null;
   (live.rows || []).forEach(r => { if (r[8]) n.set(r[8], (n.get(r[8]) || 0) + 1); });
   stats.lastSync = new Date();

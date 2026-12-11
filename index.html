@@ -287,7 +287,7 @@ class Component extends DCLogic {
     window.addEventListener('keydown', this.onUndoKey);
     document.addEventListener('fullscreenchange', this.onFsChange);
     try {
-      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-09b'), import('./gxcharts-v2.js?v=2026-12-01n')]);
+      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-11a'), import('./gxcharts-v2.js?v=2026-12-01n')]);
       this.D = D; this.charts = C.makeCharts(React); this.PAL = C.PALETTE;
       D.setSheetUrl(this.props.sheetUrl);
       if (D.onCsvProgress) this.offCsv = D.onCsvProgress(ev => this.onCsvBatch(ev));
@@ -360,10 +360,10 @@ class Component extends DCLogic {
       intracity: () => D.loadGrowth('intracity'),
       churnRisk: () => this.loadChurn(),
       map: () => D.loadMap(),
-      dispatch: () => D.loadIds(),
-      dispatchWcm: () => D.loadIds(),
-      dispatchArr: () => D.loadIds(),
-      dispatchWcmArr: () => D.loadIds(),
+      dispatch: () => D.loadIds().then(this.woSoon),
+      dispatchWcm: () => D.loadIds().then(this.woSoon),
+      dispatchArr: () => D.loadIds().then(this.woSoon),
+      dispatchWcmArr: () => D.loadIds().then(this.woSoon),
       roles: () => D.users('list').catch(e => ({ error: e.message })),
       none: () => Promise.resolve({}),
       surveys: () => Promise.resolve({}),
@@ -2265,6 +2265,13 @@ class Component extends DCLogic {
     setTimeout(() => { this.D.clearCache(); this.setState(s => { const data = { ...s.data }; delete data.map; return { data }; }, () => this.load()); }, 0);
   }
 
+  // The IDS page opened on the snapshot the proxy had (fast load). When that one is older than the proxy's read interval,
+  // read the newer one at once in the background, as soon as the page holds its data (a few tries).
+  woSoon = x => {
+    const w = this.D && this.D.woLiveInfo ? this.D.woLiveInfo() : null;
+    if (w && w.stale) { let n = 0; const go = () => { if (this.state.data.map) this.woPoll(); else if (++n < 8) setTimeout(go, 1500); }; setTimeout(go, 1500); }
+    return x;
+  };
   // Live work orders (GX One): every 60 seconds while an IDS page is open, also in a background tab (arrivals TV).
   woPoll = async () => {
     const m = this.state.data.map;

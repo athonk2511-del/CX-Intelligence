@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-11 b (IDS lebih cepat saat load dan Re-sync, wo.gs LIVE32)
+
+### Changed
+
+- Penyebab utama IDS lemot: proxy membaca seluruh WO open dari GX One satu halaman per satu (6 list, masing-masing beberapa halaman), lalu mengonfirmasi sampai 25 WO yang keluar list satu per satu, dan semua itu dikerjakan di dalam request layar yang kebetulan datang saat snapshot sudah lewat 55 detik. Layar itu harus menunggu seluruh pembacaan selesai. Pagination sendiri sudah dipakai sejak awal (200 WO per halaman), jadi masalahnya bukan di situ.
+- Halaman list GX One sekarang dibaca paralel: halaman 1 keenam list sekaligus, lalu sampai 3 halaman per list sekaligus. Konfirmasi WO yang Closed/Cancelled juga sekaligus. Di simulasi test, baca list turun dari 9 round trip menjadi 3, dan refresh penuh dengan 40 WO Closed turun dari 34 menjadi 4. Hasil snapshot identik dengan cara lama.
+- Buka halaman IDS dan Re-sync data tidak lagi menunggu GX One: layar langsung memakai snapshot terakhir di proxy (maksimal 30 menit), lalu meminta snapshot baru di belakang layar kalau yang lama sudah lewat interval baca. Board diperbarui sendiri begitu data baru siap. Poll tiap 60 detik tetap seperti biasa.
+- Fungsi baru `gxWoSpeedTest` untuk mengukur lama baca sebelum dan sesudah di data asli. Script property opsional `GX_WO_PARALLEL=off` untuk kembali ke cara lama.
+- Logika plan IDS, aturan WO, dan bentuk data tidak berubah. gxdata.js, import `?v=2026-12-11a`.
+
 ## 2026-12-11 (API jadwal IDS untuk GX One: id WO Closed dan filter tanggal, schedule.gs dan wo.gs LIVE31)
 
 Permintaan tim IT GX One. Tampilan dan perilaku IDS di dashboard tidak berubah; yang berubah hanya API untuk GX One.

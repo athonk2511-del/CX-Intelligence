@@ -32,6 +32,7 @@ Pengaturan kalau bentuk API berbeda (Script properties, tanpa ubah kode):
 | --- | --- | --- |
 | `GX_WO_QUERY` | `companyOfficeIds=1` | Filter tambahan, misalnya hanya cabang Bali (1). Malang 4, Balikpapan 2 |
 | `GX_WO_DAYS` | `60` | Umur WO open yang dibaca (hari). Default 60, harus lebih besar dari max age IDS |
+| `GX_WO_PARALLEL` | `off` | Opsional. Isi `off` untuk kembali membaca GX One satu halaman per satu (cara sebelum LIVE32), misalnya kalau GX One membatasi request paralel |
 | `GX_WO_MAP` | `{"cid":"customer.code","statusValues":{"3":"In Progress"}}` | Nama field atau kode status berbeda. Kunci: wo, cid, status, created, prio, cat, sol, dow, branch |
 
 ## 3. Deploy dan live
@@ -51,6 +52,12 @@ Layar versi lama yang belum di-reload tidak bisa menyimpan plan atau mengirim ET
 | `compare` | IDS memakai file WO, admin melihat bedanya dengan GX One |
 
 Mode bisa diubah kapan saja tanpa deploy ulang, lewat fungsi **gxWoLiveOn** atau **gxWoLiveOff** di file **track** (halaman Script Properties sudah penuh).
+
+## Kecepatan (LIVE32)
+
+- Proxy membaca halaman list GX One secara paralel: halaman 1 dari keenam list (WWR/WCM × Open, In Progress, Pending) diminta sekaligus, lalu sampai 3 halaman per list sekaligus. WO yang keluar dari list (Closed/Cancelled) juga dikonfirmasi sekaligus. Hasilnya sama dengan cara lama, hanya lebih sedikit menunggu.
+- Saat halaman IDS dibuka atau Re-sync ditekan, layar langsung memakai snapshot terakhir di proxy (maksimal 30 menit) dan tidak menunggu pembacaan GX One. Kalau snapshot itu sudah lewat interval baca, layar langsung meminta yang baru di belakang layar dan board diperbarui sendiri begitu datanya siap.
+- Cek kecepatan: jalankan **gxWoSpeedTest** di editor. Log menampilkan lama baca satu halaman per satu dibanding paralel, dan apakah hasilnya sama. Lama baca terakhir juga tersimpan di snapshot (`readMs` di jawaban `action=wo`).
 
 ## Pengaman
 
