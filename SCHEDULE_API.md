@@ -97,7 +97,7 @@ curl --request GET '{{baseUrl}}/api/v1/work-orders?startDate=13/11/2026&endDate=
 
 - Satu WO bisa muncul di beberapa hari kalau memang masuk list IDS di hari-hari itu (misalnya dijadwal ulang tanggal 5, dikerjakan tanggal 10). Tiap kemunculan membawa status hari itu di `ids.status` dan tanggal list di `ids.date`. Pakai `latestOnly=true` kalau cukup kondisi terakhir.
 - Rentang boleh 7, 30, 60 hari atau tanggal bebas, maksimal 93 hari per request. Untuk lebih dari itu, panggil per bagian.
-- History tersedia mulai **9 Desember 2026**. Data sebelum tanggal itu tidak tersimpan dalam bentuk jadwal API.
+- History tersedia mulai **11 Desember 2026**. Data sebelum tanggal itu tidak tersimpan dalam bentuk jadwal API.
 - Tanggal di masa depan boleh dipakai (misalnya `endDate` besok), dan isinya ada setelah dispatcher menyiapkan plan besok.
 
 ### Tidak ada hasil

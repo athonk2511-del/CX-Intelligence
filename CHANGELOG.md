@@ -13,7 +13,7 @@ Permintaan tim IT GX One. Tampilan dan perilaku IDS tidak berubah.
 ### Changed
 
 - Kalau tidak ada WO yang cocok (tanggal kosong, filter tanpa hasil, halaman di luar `totalPage`), jawabannya sekarang HTTP 404 `Result not found` dengan `result: []` dan pagination total 0. Sebelumnya 200 dengan `result: []`.
-- History tersedia mulai 9 Desember 2026, hari tertua yang masih ada di salinan Drive saat LIVE33 dibuat.
+- History tersedia mulai 11 Desember 2026 (hari tertua yang masih ada di salinan Drive saat arsip pertama dijalankan).
 
 ## 2026-12-11 b (IDS lebih cepat saat load dan Re-sync, wo.gs LIVE32)
 
