@@ -1,4 +1,4 @@
-/* VERSI: LIVE31 (2026-12-11) */
+/* VERSI: LIVE33 (2026-12-12) */
 /* CX Intelligence — IDS schedule API for GX One and the GX Technician app.
  *
  * Add this file to the proxy project (+ → Script, name it "schedule"). It needs roles.gs LIVE23. See SCHEDULE_API.md.
@@ -30,6 +30,17 @@
  *   - A day's list is frozen after the work of that day (19:00 local, or 60 min after the latest shift end): a plan made
  *     that evening for the next day on the same board no longer replaces it. Check-in and check-out still update it.
  */
+/*
+ * LIVE33 (requests of the GX One team, 12 Dec 2026):
+ *   - A query that finds no work order answers HTTP 404 "Result not found" (result [] and pagination with total 0).
+ *   - startDate and endDate: the work orders of every IDS list from startDate to endDate (at most GX_SCH_RANGE_MAX days),
+ *     newest day first (sort=asc for oldest first), so the technician app can show past and coming work. latestOnly=true
+ *     keeps one entry per WO (its latest day).
+ *   - Archive: a day that leaves the 3-day Drive copy is written to its own Drive file in the folder "IDS schedule archive"
+ *     (script property GX_SCHEDULE_ARCHIVE; file ids per month in GX_SCH_ARCH_yyyy-MM). Older days of a range are read from
+ *     there, several files at once. gxScheduleArchiveNow() archives the days of the Drive copy right away.
+ */
+const GX_SCH_RANGE_MAX = 93;          // days one query may cover
 const GX_SCH_ID_FETCH = 20;          // missing GX One ids looked up per API call
 const GX_SCH_FREEZE_MIN = 19 * 60;   // a day's list is frozen from this local time (or 60 min after the latest shift end)
 const GX_SCH_TYPES = { WWR: 'Wiredown', WCM: 'Maintenance' };
@@ -89,6 +100,75 @@ function gxSchLoad_(type, branch, date) {
   return x || null;
 }
 
+/* ---------- archive: one Drive file per day, for the days older than the Drive copy (LIVE33) ---------- */
+function gxSchArchFolder_() {
+  const P = PropertiesService.getScriptProperties(), id = P.getProperty('GX_SCHEDULE_ARCHIVE');
+  if (id) { try { return DriveApp.getFolderById(id); } catch (e) {} }
+  const f = DriveApp.createFolder('IDS schedule archive (jangan diubah)');
+  P.setProperty('GX_SCHEDULE_ARCHIVE', f.getId());
+  return f;
+}
+function gxSchArchIds_(month) {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('GX_SCH_ARCH_' + month) || '{}') || {}; } catch (e) { return {}; }
+}
+// recs: { 'type|branch|date': rec } of one day. Merged into that day's file (a later state of a key replaces the older one).
+function gxSchArchPut_(date, recs) {
+  const P = PropertiesService.getScriptProperties(), m = date.slice(0, 7), ids = gxSchArchIds_(m);
+  let f = null;
+  if (ids[date]) { try { f = DriveApp.getFileById(ids[date]); } catch (e) { f = null; } }
+  if (f) {
+    let old = {}; try { old = JSON.parse(f.getBlob().getDataAsString() || '{}') || {}; } catch (e) { old = {}; }
+    Object.keys(recs).forEach(function (k) { if (!old[k] || (recs[k].at || 0) >= (old[k].at || 0)) old[k] = recs[k]; });
+    f.setContent(JSON.stringify(old));
+  } else {
+    f = gxSchArchFolder_().createFile('IDS schedule ' + date + '.json', JSON.stringify(recs), 'application/json');
+    ids[date] = f.getId();
+    P.setProperty('GX_SCH_ARCH_' + m, JSON.stringify(ids));
+  }
+}
+// all: the Drive copy. Writes the days older than keep (keep empty: every day) to the archive.
+function gxSchArchive_(all, keep) {
+  const days = {};
+  Object.keys(all).forEach(function (k) { const d = k.split('|')[2]; if (!keep || d < keep) (days[d] = days[d] || {})[k] = all[k]; });
+  Object.keys(days).sort().forEach(function (d) { gxSchArchPut_(d, days[d]); });
+  return Object.keys(days).sort();
+}
+// { date: { 'type|branch|date': rec } } of archived days, read several files at once (Drive API), else one by one.
+function gxSchArchRead_(dates) {
+  const out = {}, want = [], ids = {};
+  dates.forEach(function (d) { const m = d.slice(0, 7); if (!ids[m]) ids[m] = gxSchArchIds_(m); if (ids[m][d]) want.push([d, ids[m][d]]); });
+  const parse = function (t) { try { return JSON.parse(t || '{}') || {}; } catch (e) { return {}; } };
+  for (let i = 0; i < want.length; i += 25) {
+    const part = want.slice(i, i + 25);
+    let res = null;
+    try {
+      const tok = ScriptApp.getOAuthToken();
+      res = UrlFetchApp.fetchAll(part.map(function (w) { return { url: 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(w[1]) + '?alt=media', headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true }; }));
+    } catch (e) { res = null; }
+    part.forEach(function (w, j) {
+      const r = res && res[j];
+      if (r && r.getResponseCode() === 200) { out[w[0]] = parse(r.getContentText()); return; }
+      try { out[w[0]] = parse(DriveApp.getFileById(w[1]).getBlob().getDataAsString()); } catch (e) {}
+    });
+  }
+  return out;
+}
+// Run by hand once after deploying LIVE33: copies the days now in the Drive copy to the archive, so they stay after 3 days.
+function gxScheduleArchiveNow() {
+  const days = gxSchArchive_(gxSchDriveAll_(), '');
+  Logger.log('Archived: ' + (days.length ? days.join(', ') : 'nothing (the Drive copy is empty)') + '\nFolder: ' + gxSchArchFolder_().getUrl());
+}
+// Where the snapshots of a day come from: the cache and the Drive copy for the last days, the archive for older days.
+// Answers function (date) → [['type|branch|date', rec], ...] sorted by key.
+function gxSchSrc_(dates, now) {
+  const keep = Utilities.formatDate(new Date(now - GX_SCH_DAYS * 86400000), 'Asia/Makassar', 'yyyy-MM-dd');
+  const old = dates.filter(function (d) { return d < keep; }), arch = old.length ? gxSchArchRead_(old) : {}, idx = gxSchIndex_();
+  return function (d) {
+    if (d < keep) { const a = arch[d] || {}; return Object.keys(a).sort().filter(function (k) { return k.split('|')[2] === d; }).map(function (k) { return [k, a[k]]; }); }
+    return Object.keys(idx).sort().filter(function (k) { return k.split('|')[2] === d; }).map(function (k) { const p = k.split('|'); return [k, gxSchLoad_(p[0], p[1], p[2])]; });
+  };
+}
+
 /* ---------- POST action "sched" from an IDS screen ---------- */
 function gxSchClean_(snap) {
   const s = v => v == null ? '' : String(v).slice(0, 200), n = v => v == null || v === '' || !isFinite(+v) ? null : +v, L = v => Array.isArray(v) ? v : [];
@@ -129,6 +209,7 @@ function gxSchedPost_(user, req) {
     CacheService.getScriptCache().put('gxsch_idx', JSON.stringify(idx), 21600);
     if (changed) {
       const all = gxSchDriveAll_(); all[id] = rec;
+      try { gxSchArchive_(all, keep); } catch (e) {}      // the days that leave the Drive copy go to the archive first
       Object.keys(all).forEach(function (k) { if (k.split('|')[2] < keep) delete all[k]; });
       gxSchFile_().setContent(JSON.stringify(all));
     }
@@ -262,17 +343,19 @@ function gxSchItem_(type, branch, date, rec, r, now, woIds) {
 // opt.deferred: add H+1 rows. opt.cancelled: add cancelled rows. opt.carried: add the unfinished work of the day before
 // (ids.carriedOver: true), unless the day itself already has it. By default only the team routes of that date.
 // A route row that was started on an earlier day (check-in before this date) is not work of this date and is left out.
-function gxSchAll_(date, now, opt) {
-  const o = opt || {}, idx = gxSchIndex_(), out = [], seen = {}, prev = gxSchAdd_(date, -1);
+// src (optional): gxSchSrc_; default the last days. opt.pre(type, branch, rec, row): a quick test on the raw row, so a long
+// range builds only the work orders that can pass the filters.
+function gxSchAll_(date, now, opt, src) {
+  const o = opt || {}, out = [], seen = {}, prev = gxSchAdd_(date, -1), from = src || gxSchSrc_([date, prev], now);
   const woIds = typeof gxWoIds_ === 'function' ? (function () { try { return gxWoIds_() || {}; } catch (e) { return {}; } })() : {};
   const day = function (d, carry) {
-    Object.keys(idx).sort().forEach(function (k) {
-      const p = k.split('|'); if (p[2] !== d) return;
-      const rec = gxSchLoad_(p[0], p[1], p[2]); if (!rec || !rec.snap) return;
+    from(d).forEach(function (kr) {
+      const k = kr[0], p = k.split('|'), rec = kr[1]; if (!rec || !rec.snap) return;
       const S = rec.snap, add = function (r) {
         const key = p[0] + '|' + String(r.wo || '').toUpperCase();
         if (seen[key]) return;
         if (carry && (GX_SCH_OPEN.indexOf(r.code) === -1 || r.co != null)) return;
+        if (o.pre && !o.pre(p[0], p[1], rec, r)) return;
         const x = gxSchItem_(p[0], p[1], d, rec, r, now, woIds);
         if (!carry && r.code !== 'next' && r.code !== 'cancel' && gxSchIso_(x.startDate) < d) return;
         seen[key] = true;
@@ -357,38 +440,70 @@ function gxSchedApi_(e) {
   if (!date) return gxSchOut_(400, 'date must be dd/MM/yyyy or yyyy-MM-dd', null);
   const norm = v => String(v == null ? '' : v).replace(/\s+/g, '').toLowerCase(), yes = v => String(v).toLowerCase() === 'true';
   const opt = { deferred: yes(p.includeDeferred), cancelled: yes(p.includeCancelled), carried: yes(p.includeCarriedOver) };
+  // Range (LIVE33): startDate and/or endDate. One of them alone means that one day.
+  const has = v => v != null && String(v).trim() !== '';
+  let range = null;
+  if (has(p.startDate) || has(p.endDate)) {
+    const a = gxSchDate_(has(p.startDate) ? p.startDate : p.endDate, now), b = gxSchDate_(has(p.endDate) ? p.endDate : p.startDate, now);
+    if (!a || !b) return gxSchOut_(400, 'startDate and endDate must be dd/MM/yyyy or yyyy-MM-dd', null);
+    if (a > b) return gxSchOut_(400, 'startDate must not be after endDate', null);
+    const span = Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000) + 1;
+    if (span > GX_SCH_RANGE_MAX) return gxSchOut_(400, 'startDate to endDate may cover at most ' + GX_SCH_RANGE_MAX + ' days (asked: ' + span + ')', null);
+    range = []; for (let d = a; d <= b; d = gxSchAdd_(d, 1)) range.push(d);
+  }
+  const asc = String(p.sort || '').toLowerCase() === 'asc';
+  const days = range ? (asc ? range : range.slice().reverse()) : [date];
+  // Quick tests on the raw rows (the same filters run again on the built work orders below).
+  const types = String(p.typeCodes || p.type || '').toUpperCase().split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+  const office = p.companyOffice || p.branch ? norm(p.companyOffice || p.branch) : '', emp = p.employeeId ? norm(p.employeeId) : '';
+  opt.pre = function (type, branch, rec, r) {
+    if (types.length && types.indexOf(type) === -1) return false;
+    if (office && norm(branch).indexOf(office) === -1) return false;
+    if (cid && r.cid != null && norm(r.cid) !== norm(cid) && r.code !== 'cancel') return false;
+    if (emp) {
+      const T = r.team != null ? ((rec.snap.teams || [])[r.team] || null) : null;
+      if (!(T && (T.tx || []).some(function (x) { return norm(x[1]) === emp; })) && !(r.tech && norm(r.tid) === emp)) return false;
+    }
+    return true;
+  };
+  const src = gxSchSrc_(days.concat(opt.carried ? days.map(function (d) { return gxSchAdd_(d, -1); }) : []), now);
   if (number) {
-    // One WO: with a date, only that date's list (H+1 and cancelled rows included). Without a date: today, then tomorrow,
-    // then the earlier days still kept, so a Closed WO of the last days can still be traced. A route row wins over H+1.
-    const dates = String(p.date || '').trim() ? [date] : [date, gxSchAdd_(date, 1)].concat([1, 2, 3].map(function (n) { return gxSchAdd_(date, -n); }));
+    // One WO: with a date or a range, only those days (H+1 and cancelled rows included; newest day first). Without them:
+    // today, then tomorrow, then the earlier days still kept, so a Closed WO of the last days can still be traced.
+    const dates = range ? range.slice().reverse() : String(p.date || '').trim() ? [date] : [date, gxSchAdd_(date, 1)].concat([1, 2, 3].map(function (n) { return gxSchAdd_(date, -n); }));
+    const one = range ? src : gxSchSrc_(dates, now);
     let hit = null, weak = null;
     for (let i = 0; i < dates.length && !hit; i++) {
-      gxSchAll_(dates[i], now, { deferred: true, cancelled: true, carried: opt.carried }).forEach(function (x) {
+      gxSchAll_(dates[i], now, { deferred: true, cancelled: true, carried: opt.carried }, one).forEach(function (x) {
         if (norm(x.number) !== norm(number)) return;
         if (x.ids.status.code === 'next' || x.ids.status.code === 'cancel') { if (!weak) weak = x; } else if (!hit) hit = x;
       });
     }
     hit = hit || weak;
     if (hit) gxSchFillIds_([hit]);
-    return hit ? gxSchOut_(200, 'OK', hit) : gxSchOut_(404, 'Work order ' + number + ' is not in the IDS schedule of ' + (dates.length > 1 ? 'the last days' : gxSchDay_(date)), null);
+    const where = range ? gxSchDay_(range[0]) + ' to ' + gxSchDay_(range[range.length - 1]) : dates.length > 1 ? 'the last days' : gxSchDay_(date);
+    return hit ? gxSchOut_(200, 'OK', hit) : gxSchOut_(404, 'Result not found: work order ' + number + ' is not in the IDS schedule of ' + where, null);
   }
-  let list = gxSchAll_(date, now, opt);
+  let list = [];
+  days.forEach(function (d) { list = list.concat(gxSchAll_(d, now, opt, src)); });
   if (cid) list = list.filter(function (x) { return norm(x.serviceLocation.circuitId) === norm(cid); });
-  const types = String(p.typeCodes || p.type || '').toUpperCase().split(',').map(function (x) { return x.trim(); }).filter(Boolean);
   if (types.length) list = list.filter(function (x) { return types.indexOf(x.type.code) !== -1; });
-  if (p.companyOffice || p.branch) { const b = norm(p.companyOffice || p.branch); list = list.filter(function (x) { return norm(x.companyOffice.name).indexOf(b) !== -1; }); }
-  if (p.employeeId) {
-    const id = norm(p.employeeId);
-    list = list.filter(function (x) { return (x.ids.team && x.ids.team.technicians.some(function (t) { return norm(t.employeeId) === id; })) || (x.technician && norm(x.technician.employeeId) === id); });
-  }
+  if (office) list = list.filter(function (x) { return norm(x.companyOffice.name).indexOf(office) !== -1; });
+  if (emp) list = list.filter(function (x) { return (x.ids.team && x.ids.team.technicians.some(function (t) { return norm(t.employeeId) === emp; })) || (x.technician && norm(x.technician.employeeId) === emp); });
   if (p.team) list = list.filter(function (x) { return x.ids.team && String(x.ids.team.number) === String(p.team); });
   const st = String(p.status || '').toLowerCase().split(',').map(function (x) { return x.trim(); }).filter(Boolean);
   if (st.length) list = list.filter(function (x) { return st.indexOf(x.ids.status.code) !== -1; });
+  if (range && yes(p.latestOnly)) {
+    // One entry per WO: the one of its latest day.
+    const last = {};
+    list.forEach(function (x, i) { const k = x.type.code + '|' + x.number, d = gxSchIso_(x.ids.date); if (!last[k] || d > last[k][0]) last[k] = [d, i]; });
+    list = list.filter(function (x, i) { return last[x.type.code + '|' + x.number][1] === i; });
+  }
   const limit = Math.max(1, Math.min(500, Math.round(+p.limit || 100))), page = Math.max(1, Math.round(+p.page || 1)), total = list.length;
-  const part = list.slice((page - 1) * limit, page * limit);
+  const part = list.slice((page - 1) * limit, page * limit), pg = { page: page, limit: limit, total: total, totalPage: Math.ceil(total / limit) };
+  if (!part.length) return gxSchOut_(404, 'Result not found', [], pg);
   gxSchFillIds_(part);
-  return gxSchOut_(200, total ? 'OK' : 'No work orders in the IDS schedule for this query', part,
-    { page: page, limit: limit, total: total, totalPage: Math.ceil(total / limit) });
+  return gxSchOut_(200, 'OK', part, pg);
 }
 
 /* ---------- run by hand in the editor ---------- */
@@ -409,5 +524,24 @@ function gxScheduleTest() {
   });
   if (L.length === 1) L.push('  belum ada. Buka IDS WWR atau WCM di dashboard (versi LIVE23), tunggu 1 menit, lalu jalankan lagi.');
   L.push('Kunci: ' + (PropertiesService.getScriptProperties().getProperty('GX_SCHEDULE_KEY') ? 'sudah dibuat' : 'BELUM, jalankan gxScheduleKey'));
+  Logger.log(L.join('\n'));
+}
+
+// gxScheduleRangeTest: how long the API takes for the last 7, 30 and 60 days, all technicians and one technician
+// (the first technician found today). Logs the time and the number of work orders. Run it by hand in the editor (LIVE33).
+function gxScheduleRangeTest() {
+  const sk = PropertiesService.getScriptProperties().getProperty('GX_SCHEDULE_KEY');
+  if (!sk) { Logger.log('Run gxScheduleKey first.'); return; }
+  const now = Date.now(), iso = n => Utilities.formatDate(new Date(now - n * 86400000), 'Asia/Makassar', 'yyyy-MM-dd'), L = [];
+  const ask = q => { const t = Date.now(), r = gxSchedApiPost_({ token: sk, path: 'work-orders', query: q }); return [Date.now() - t, r.status.code, r.pagination ? r.pagination.total : 0, r]; };
+  const today = ask({ limit: '1' }), first = today[3].result && today[3].result[0], emp = first && first.ids.team && first.ids.team.technicians[0] ? first.ids.team.technicians[0].employeeId : '';
+  [7, 30, 60].forEach(function (n) {
+    const a = ask({ startDate: iso(n - 1), endDate: iso(0) });
+    L.push(n + ' days, all: ' + Math.round(a[0] / 100) / 10 + ' s, HTTP ' + a[1] + ', ' + a[2] + ' WO');
+    if (emp) { const b = ask({ startDate: iso(n - 1), endDate: iso(0), employeeId: emp }); L.push(n + ' days, ' + emp + ': ' + Math.round(b[0] / 100) / 10 + ' s, HTTP ' + b[1] + ', ' + b[2] + ' WO'); }
+  });
+  const ids = {}; PropertiesService.getScriptProperties().getKeys().filter(function (k) { return /^GX_SCH_ARCH_/.test(k); }).forEach(function (k) { Object.assign(ids, gxSchArchIds_(k.slice(12))); });
+  const d = Object.keys(ids).sort();
+  L.push('Archived days: ' + d.length + (d.length ? ' (' + d[0] + ' to ' + d[d.length - 1] + ')' : '') + '. The last ' + GX_SCH_DAYS + ' days are read from the Drive copy.');
   Logger.log(L.join('\n'));
 }

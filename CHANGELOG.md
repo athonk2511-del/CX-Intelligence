@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-12 (API jadwal IDS: rentang tanggal untuk history teknisi dan 404 kalau kosong, schedule.gs LIVE33)
+
+Permintaan tim IT GX One. Tampilan dan perilaku IDS tidak berubah.
+
+### Added
+
+- Parameter `startDate` dan `endDate`: semua WO di list IDS dari tanggal awal sampai tanggal akhir, maksimal 93 hari per request, hari terbaru dulu (`sort=asc` untuk sebaliknya). Dipakai GX One untuk history pekerjaan teknisi 7, 30, 60 hari atau rentang bebas. Semua filter lama tetap berlaku (`employeeId`, `status`, `typeCodes`, dan lain-lain). `latestOnly=true` menampilkan satu WO sekali saja, dari hari terakhirnya. `/work-orders/{woNumber}` juga menerima rentang.
+- Arsip harian: hari yang keluar dari salinan Drive 3 hari ditulis ke file sendiri di folder Drive "IDS schedule archive (jangan diubah)", lalu dibaca beberapa file sekaligus (Drive API) untuk rentang tanggal. Fungsi `gxScheduleArchiveNow` mengarsipkan hari yang ada sekarang; `gxScheduleRangeTest` mengukur lama jawaban.
+- Filter `employeeId`, `typeCodes`, `companyOffice` dan CID dicek dulu di data mentah, jadi rentang panjang hanya menyusun WO yang memang lolos filter.
+
+### Changed
+
+- Kalau tidak ada WO yang cocok (tanggal kosong, filter tanpa hasil, halaman di luar `totalPage`), jawabannya sekarang HTTP 404 `Result not found` dengan `result: []` dan pagination total 0. Sebelumnya 200 dengan `result: []`.
+- History tersedia mulai 9 Desember 2026, hari tertua yang masih ada di salinan Drive saat LIVE33 dibuat.
+
 ## 2026-12-11 b (IDS lebih cepat saat load dan Re-sync, wo.gs LIVE32)
 
 ### Changed

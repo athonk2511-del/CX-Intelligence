@@ -15,7 +15,7 @@ Apps Script tidak bisa membaca header HTTP. Karena itu ada **gateway** kecil (Cl
 1. Upload isi zip ke GitHub seperti biasa.
 2. Apps Script proxy:
    - ganti isi file **roles** dengan `apps-script/roles.gs` (baris pertama `LIVE26`)
-   - ganti isi file **schedule** dengan `apps-script/schedule.gs` (baris pertama `LIVE31`; kalau belum ada: **+ → Script**, nama `schedule`)
+   - ganti isi file **schedule** dengan `apps-script/schedule.gs` (baris pertama `LIVE33`; kalau belum ada: **+ → Script**, nama `schedule`)
    - ganti isi file **wo** dengan `apps-script/wo.gs` (baris pertama `LIVE31`): menyimpan `id` WO dari GX One, termasuk WO yang sudah Closed
    - Cmd + S
 3. **Deploy → Manage deployments → Edit → New version → Deploy.** URL web app tetap sama.
@@ -27,6 +27,8 @@ Apps Script tidak bisa membaca header HTTP. Karena itu ada **gateway** kecil (Cl
    - Alamat gateway tampil di atas, misalnya `https://gx-ids-api.<akun>.workers.dev`. Buka `<alamat>/api/v1/health` di browser: harus muncul `"code":200`.
 6. Reload semua layar IDS. Tunggu 1 menit, lalu jalankan **gxScheduleTest**. Log harus menampilkan jumlah WO per cabang.
 7. Kirim ke tim GX One: alamat gateway, file Postman, dan token (lewat jalur pribadi).
+
+Setelah deploy LIVE33, jalankan sekali **gxScheduleArchiveNow** (file **schedule**). Fungsi ini menyalin hari-hari yang ada di salinan Drive ke folder arsip "IDS schedule archive (jangan diubah)", supaya history tidak hilang saat hari itu keluar dari salinan 3 hari. Setelah itu arsip berjalan sendiri. **gxScheduleRangeTest** mengukur lama jawaban untuk rentang 7, 30 dan 60 hari.
 
 Ganti token: jalankan **gxScheduleKeyNew** (token lama langsung tidak berlaku).
 
@@ -48,7 +50,7 @@ curl --request GET '{{baseUrl}}/api/v1/work-orders/cid/:cid' --header 'Authoriza
 curl --request GET '{{baseUrl}}/api/v1/work-orders/:woNumber' --header 'Authorization: {{ids_token}}'
 ```
 
-- HTTP status sama dengan `status.code` di body: 200 OK, 400 parameter salah, 401 token salah atau tidak ada, 404 path atau WO tidak ditemukan, 405 selain GET, 502 proxy tidak bisa dihubungi.
+- HTTP status sama dengan `status.code` di body: 200 OK, 400 parameter salah, 401 token salah atau tidak ada, 404 tidak ada WO yang cocok (`Result not found`) atau path salah, 405 selain GET, 502 proxy tidak bisa dihubungi.
 - Token di URL (`?key=` atau `?token=`) ditolak dengan 400. Proxy Apps Script juga menolak token di URL.
 - `GET /api/v1/health` (tanpa token) untuk cek gateway hidup.
 
@@ -57,6 +59,9 @@ curl --request GET '{{baseUrl}}/api/v1/work-orders/:woNumber' --header 'Authoriz
 | Parameter | Contoh | Arti |
 | --- | --- | --- |
 | `date` | `02/12/2026` atau `2026-12-02` | Tanggal list IDS. Default: hari ini (WITA). Hanya WO yang ada di route team pada list IDS tanggal itu |
+| `startDate`, `endDate` | `05/12/2026`, `11/12/2026` | Rentang tanggal list IDS (termasuk kedua ujung), maksimal 93 hari. Kalau diisi, `date` diabaikan. Isi salah satu saja = satu hari itu |
+| `sort` | `asc` | Urutan hari untuk rentang. Default `desc` (hari terbaru dulu). Di dalam satu hari tetap urutan rute |
+| `latestOnly` | `true` | Untuk rentang: satu WO hanya muncul sekali, dari hari terakhirnya. Default: setiap hari tampil |
 | `typeCodes` | `WWR,WCM` | Jenis WO. Default: keduanya |
 | `companyOffice` | `Bali` | Cabang (cukup sebagian nama) |
 | `employeeId` | `GX0101` | Hanya rute team tempat teknisi ini terhubung, ditambah WO yang ditugaskan ke dia di GX One |
@@ -82,9 +87,30 @@ Urutan hasil: per jenis, per cabang, per team, lalu nomor urut. Kalau diminta: W
 - `startDate` = tanggal mulai kerja (check-in, atau ETA kalau belum check-in). `endDate` = tanggal selesai (check-out, atau perkiraan selesai). Biasanya sama. `endDate` hanya jatuh di hari berikutnya kalau pekerjaannya memang lewat tengah malam. Untuk WO H+1, keduanya = hari berikutnya (hari paling cepat bisa dikerjakan).
 - Jadwal satu hari **dikunci** setelah jam kerja hari itu selesai (19:00 waktu lokal, atau 60 menit setelah shift terakhir selesai kalau lebih malam). Setelah itu, plan besok yang disusun dispatcher di board hari ini tidak lagi menimpa daftar hari ini. Check-in dan check-out WO hari itu tetap diperbarui.
 
+### Rentang tanggal (history teknisi)
+
+Contoh riwayat 30 hari satu teknisi, termasuk pekerjaan hari ini:
+
+```bash
+curl --request GET '{{baseUrl}}/api/v1/work-orders?startDate=13/11/2026&endDate=12/12/2026&employeeId=GX0101' --header 'Authorization: {{ids_token}}'
+```
+
+- Satu WO bisa muncul di beberapa hari kalau memang masuk list IDS di hari-hari itu (misalnya dijadwal ulang tanggal 5, dikerjakan tanggal 10). Tiap kemunculan membawa status hari itu di `ids.status` dan tanggal list di `ids.date`. Pakai `latestOnly=true` kalau cukup kondisi terakhir.
+- Rentang boleh 7, 30, 60 hari atau tanggal bebas, maksimal 93 hari per request. Untuk lebih dari itu, panggil per bagian.
+- History tersedia mulai **9 Desember 2026**. Data sebelum tanggal itu tidak tersimpan dalam bentuk jadwal API.
+- Tanggal di masa depan boleh dipakai (misalnya `endDate` besok), dan isinya ada setelah dispatcher menyiapkan plan besok.
+
+### Tidak ada hasil
+
+Kalau tanggal, rentang, atau filter tidak menemukan WO (termasuk halaman di luar `totalPage`), jawabannya HTTP **404**:
+
+```json
+{ "status": { "code": 404, "message": "Result not found" }, "result": [], "pagination": { "page": 1, "limit": 100, "total": 0, "totalPage": 0 } }
+```
+
 ### Cari satu WO
 
-`/work-orders/{woNumber}` dengan `date`: hanya list IDS tanggal itu (termasuk H+1 dan batal). Tanpa `date`: dicari di hari ini, besok, lalu 3 hari ke belakang, supaya WO yang sudah Closed masih bisa ditelusuri. 404 kalau tidak ada di mana pun.
+`/work-orders/{woNumber}` dengan `startDate`/`endDate`: dicari di rentang itu, hari terbaru dulu. Dengan `date`: hanya list IDS tanggal itu (termasuk H+1 dan batal). Tanpa keduanya: dicari di hari ini, besok, lalu 3 hari ke belakang, supaya WO yang sudah Closed masih bisa ditelusuri. 404 kalau tidak ada di mana pun.
 
 ## 3. Bentuk jawaban
 
@@ -217,7 +243,7 @@ Format tanggal sama dengan GX One: `dd/MM/yyyy HH:mm:ss`, waktu lokal cabang (WI
 
 - Jadwal dihitung di layar IDS (dashboard dispatcher dan TV arrivals). Setiap layar yang terbuka mengirim jadwal hari ini saat ada perubahan, dan minimal tiap 5 menit. Jadwal **besok** terkirim saat dispatcher membuka tampilan **Besok**.
 - Kalau tidak ada layar IDS yang terbuka, data tidak diperbarui dan `fresh` menjadi `false`. Sebaiknya GX One menampilkan peringatan ke teknisi kalau `fresh` false.
-- Data disimpan di cache proxy (6 jam) dan salinan Drive (3 hari terakhir), jadi tetap terbaca walau cache kosong.
+- Data disimpan di cache proxy (6 jam) dan salinan Drive (3 hari terakhir), jadi tetap terbaca walau cache kosong. Hari yang lebih lama disimpan di arsip Drive, satu file per hari, dan dibaca beberapa file sekaligus untuk rentang tanggal.
 - Saran polling dari GX One: **tiap 1–2 menit**. Apps Script punya kuota harian, jadi jangan dipanggil langsung dari setiap HP teknisi.
 - API ini hanya membaca. Perubahan (check-in, check-out, urutan) tetap lewat GX One atau IDS.
 

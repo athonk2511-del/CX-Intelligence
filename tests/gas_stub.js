@@ -10,6 +10,8 @@ function gasStub(now) {
     DriveApp: {
       createFile: (name, content) => { const id = 'f' + (++fid); files.set(id, String(content)); return S.DriveApp.getFileById(id); },
       getFileById: id => { if (!files.has(id)) throw new Error('no file'); return { getId: () => id, getBlob: () => ({ getDataAsString: () => files.get(id) }), setContent: c => { S.writes++; files.set(id, String(c)); } }; },
+      createFolder: name => S.DriveApp.getFolderById('d' + (++fid)),
+      getFolderById: id => ({ getId: () => id, getUrl: () => 'https://drive.google.com/drive/folders/' + id, createFile: (name, content) => S.DriveApp.createFile(name, content) }),
     },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     Utilities: {
