@@ -2290,7 +2290,9 @@ class Dispatch {
       return [j ? j.wo : k, j ? j.cid : '', j ? j.uid : '', j ? j.name : '', j ? j.area : '', j ? j.cat : '', j ? j.tier : '', r ? Math.round(r.arr) : null, r ? Math.round(r.end) : null, ci == null ? null : Math.round(ci), co == null ? null : Math.round(co), mt.stat || 'none', mt.conf || 'none', g ? g.rep || g.st : '', j ? j.tech || '' : '', (P.over && P.over[k]) || '', mt.note || ''];
     };
     const teams = P.teams.map((ids, i) => ({ n: this.tn(i), t: this.techNames(i).map(x => linkOf(x).name).join(', '), h: (this.tbase(P, i) || {}).name || '', a: (this.workArea(P, i) || {}).name || '', rows: ids.map(row) })).map((t, i) => t.rows.length || t.t || t.n !== 'Team ' + (i + 1) ? t : null).filter(Boolean);
-    return { v: 1, teams, next: P.next.map(k => { const j = J.by.get(k); return j ? [j.wo, j.cid, j.uid, j.name, j.area, j.cat, j.tier, P.why[k] || ''] : [k, '', '', '', '', '', '', '']; }) };
+    const ghost = [];
+    P.teams.forEach((ids, i) => this.ghosts(P, i).forEach(g => ghost.push([g.wo, g.cid, g.uid, g.name, g.area, g.cat, g.kind, g.why || '', g.at || 0, this.tn(i)])));
+    return { v: 1, teams, ghost, next: P.next.map(k => { const j = J.by.get(k); return j ? [j.wo, j.cid, j.uid, j.name, j.area, j.cat, j.tier, P.why[k] || ''] : [k, '', '', '', '', '', '', '']; }) };
   }
   histSum(snap) {
     const L = snap.teams.filter(t => t.rows.length), rows = L.flatMap(t => t.rows);
@@ -2371,6 +2373,71 @@ class Dispatch {
     if (conf === 'cancel') return ['Dibatalkan', C.muted];
     return past ? ['Terlewat', C.bad] : ['Belum dikerjakan', C.muted];
   }
+  /* ---------- download of past days (2026-12-14) ----------
+     One saved day, or every saved day of a month, as the same kind of Excel / CSV as today's board: every WO of every team
+     with its status at the end of that day (done, checked in, missed...), the H+1 list and the cancelled / rescheduled ones. */
+  histExport(days, label) {
+    const tm = v => v == null || !isFinite(v) ? '' : hm(v), branch = this._ctx.name || '';
+    const why = { pending: 'Pending', customer: 'Permintaan pelanggan', manual: 'Tanpa lokasi / ditambah manual', internal: 'Tidak muat' };
+    const cols = ['Tanggal', 'Cabang', 'Tipe', 'Team', 'Teknisi (team)', 'Hub', 'Area kerja', 'Urutan', 'Nomor WO', 'CID', 'User ID', 'Pelanggan', 'Area', 'Pekerjaan', 'Prioritas',
+      'ETA', 'Perkiraan selesai', 'Check-in', 'Check-out', 'Lama di lokasi (menit)', 'Hasil akhir hari itu', 'Status teknisi', 'Status pelanggan', 'Status GX One', 'Teknisi GX One',
+      'Terlewat dari tanggal', 'Alasan H+1 / batal', 'Catatan', 'Tersimpan terakhir'];
+    const wo = [], per = [], day = [];
+    days.forEach(({ date, snap, at }) => {
+      if (!snap) return;
+      const saved = at ? new Date(at).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+      (snap.teams || []).forEach(t => {
+        let done = 0;
+        (t.rows || []).forEach((r, k) => {
+          const st = this.histState(r, true)[0]; if (r[10] != null || r[11] === 'checkout') done++;
+          wo.push([date, branch, this.type, t.n, t.t || '', t.h || '', t.a || '', k + 1, r[0], r[1], r[2] || '', r[3] || '', r[4] || '', r[5] || '', r[6] || '',
+            tm(r[7]), tm(r[8]), tm(r[9]), tm(r[10]), r[9] != null && r[10] != null ? Math.max(0, Math.round(r[10] - r[9])) : '', st, STAT[r[11]] || '', CONF[r[12]] || '', r[13] || '', r[14] || '',
+            r[15] || '', '', r[16] || '', saved]);
+        });
+        if ((t.rows || []).length || t.t) per.push([date, branch, this.type, t.n, t.t || '', t.h || '', t.a || '', (t.rows || []).length, done, (t.rows || []).length - done]);
+      });
+      (snap.ghost || []).forEach(g => wo.push([date, branch, this.type, g[9] || '', '', '', '', '', g[0], g[1], g[2] || '', g[3] || '', g[4] || '', g[5] || '', '', '', '', '', '', '',
+        g[6] === 'cancel' ? 'Cancelled (tidak dikerjakan)' : 'Rescheduled (tidak dikerjakan)', '', '', '', '', '', g[7] || '', '', saved]));
+      (snap.next || []).forEach(r => wo.push([date, branch, this.type, 'H+1', '', '', '', '', r[0], r[1], r[2] || '', r[3] || '', r[4] || '', r[5] || '', r[6] || '', '', '', '', '', '',
+        'Tidak dijadwalkan hari itu (H+1)', '', '', '', '', '', why[r[7]] || 'Tidak muat', '', saved]));
+      const S = this.histSum(snap);
+      day.push([date, branch, this.type, S.teams, S.wo, S.done, S.wo - S.done, (snap.next || []).length, (snap.ghost || []).filter(g => g[6] === 'cancel').length, (snap.ghost || []).filter(g => g[6] !== 'cancel').length, S.technicians, saved]);
+    });
+    return {
+      file: 'IDS ' + this.type + ' ' + (branch || 'semua') + ' history ' + label,
+      sheets: [
+        { name: 'Work orders', cols, rows: wo, widths: { 'Pelanggan': 26, 'Nomor WO': 22, 'Teknisi (team)': 30, 'Teknisi GX One': 26, 'Catatan': 30, 'Area': 22, 'Hasil akhir hari itu': 30, 'Alasan H+1 / batal': 28 } },
+        { name: 'Per hari', cols: ['Tanggal', 'Cabang', 'Tipe', 'Team', 'WO di team', 'Selesai', 'Belum selesai', 'H+1', 'Cancelled', 'Rescheduled', 'Teknisi', 'Tersimpan terakhir'], rows: day, widths: { 'Teknisi': 60 } },
+        { name: 'Per team', cols: ['Tanggal', 'Cabang', 'Tipe', 'Team', 'Teknisi', 'Hub', 'Area kerja', 'Jumlah WO', 'Selesai', 'Belum selesai'], rows: per, widths: { 'Teknisi': 34 } },
+      ],
+    };
+  }
+  // Every saved day of a month, read one by one (the history answers one day at a time).
+  async histMonthExport(kind, month, dates) {
+    if (!this.onExport || !this.api || !this.api.hist || this.ui.hx) return;
+    const out = [];
+    this.ui.hx = { n: 0, of: dates.length, err: '' }; this.onChange();
+    try {
+      for (const date of dates) {
+        const v = await this.api.hist(this.type, this._ctx.name, { date });
+        if (v && v.snap) out.push({ date, snap: v.snap, at: v.at });
+        this.ui.hx.n++; this.onChange();
+      }
+      if (!out.length) throw new Error('tidak ada history tersimpan di bulan ini');
+      this.onExport(kind, this.histExport(out, month));
+      this.ui.hx = null;
+    } catch (e) { this.ui.hx = { n: 0, of: 0, err: (e && e.message) || 'gagal' }; setTimeout(() => { this.ui.hx = null; this.onChange(); }, 8000); }
+    this.onChange();
+  }
+  histBtns(e, title, go) {
+    if (!this.onExport) return null;
+    const busy = !!(this.ui.hx && this.ui.hx.of), b = (k, label) => e('button', { key: k, type: 'button', disabled: busy, title: title + ' (' + label + ')', onClick: () => go(k),
+      style: { display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', border: '1px solid ' + C.line, borderRadius: 999, background: C.white, color: C.ink, font: "600 12px 'Inter',system-ui,sans-serif", cursor: busy ? 'wait' : 'pointer', whiteSpace: 'nowrap', opacity: busy ? 0.6 : 1 } },
+      e('span', { 'aria-hidden': 'true' }, '\u2193'), label);
+    const hx = this.ui.hx;
+    return e('div', { key: 'hexp', role: 'group', 'aria-label': 'Download history', style: { display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 } }, b('xlsx', 'Excel'), b('csv', 'CSV'),
+      hx ? e('span', { style: { font: SANS, color: hx.err ? C.bad : C.muted } }, hx.err ? 'Download gagal: ' + hx.err + '.' : 'Mengambil history ' + hx.n + '/' + hx.of + ' hari…') : null);
+  }
   histView(e, P, N, J) {
     const kind = this.dayKind(), d = this.ui.day, msg = (t, tone) => e('p', { key: 'm', style: { margin: '10px 0', font: "400 13px/1.6 'Inter',system-ui,sans-serif", color: tone || C.muted } }, t);
     const off = 'History belum aktif: tambahkan file history.gs di Apps Script, jalankan gxHistSetup satu kali, lalu deploy versi baru.';
@@ -2386,8 +2453,11 @@ class Dispatch {
       if (N && N.P.date.startsWith(d)) by[N.P.date] = [N.P.teams.filter(x => x.length).length, N.P.teams.flat().length, 0, 'Besok (plan otomatis)'];
       const dow = {}; J.list.forEach(j => { if (j.dow && !j.fin && j.dow.startsWith(d) && j.dow > this.dayAfter(1)) dow[j.dow] = (dow[j.dow] || 0) + 1; });
       Object.keys(dow).forEach(x => { if (!by[x]) by[x] = ['—', dow[x], 0, 'date of work di GX One']; });
-      const L = Object.keys(by).sort();
-      return e('div', { key: 'hv' }, h.busy ? msg('Memuat history…') : null, h.err ? msg('History tidak bisa dibuka: ' + h.err + '.', C.bad) : null, h.v && h.v.off ? msg(off, C.warn) : null,
+      const L = Object.keys(by).sort(), saved = ((h.v && h.v.days) || []).map(x => x.date).filter(x => x < t).sort();
+      return e('div', { key: 'hv' }, saved.length ? e('div', { key: 'hb', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, margin: '6px 0' } },
+          e('span', { style: { font: SANS, color: C.muted } }, 'Download semua hari yang tersimpan di bulan ini (' + saved.length + ' hari, sebelum hari ini):'),
+          this.histBtns(e, 'Download history ' + d, k => this.histMonthExport(k, d, saved))) : null,
+        h.busy ? msg('Memuat history…') : null, h.err ? msg('History tidak bisa dibuka: ' + h.err + '.', C.bad) : null, h.v && h.v.off ? msg(off, C.warn) : null,
         L.length ? this.histTable(e, ['Tanggal', 'Team', 'WO', 'Selesai', 'Belum', 'Teknisi', ''], L.map(x => [this.dayText(x), by[x][0], by[x][1], by[x][2], x <= t ? by[x][1] - by[x][2] : '—', by[x][3] || '—',
           e('button', { type: 'button', onClick: () => this.setDay(x), style: { padding: '2px 9px', border: '1px solid ' + C.line, borderRadius: 3, background: C.white, color: C.ink, font: SANS, cursor: 'pointer' } }, 'Buka')])) : h.busy ? null : msg('Belum ada data di bulan ini.'));
     }
@@ -2400,6 +2470,7 @@ class Dispatch {
       e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px 14px', alignItems: 'center' } },
         e('span', { style: { font: "600 13px 'Inter',system-ui,sans-serif", color: C.ink } }, sum.teams + ' team · ' + sum.wo + ' WO · ' + sum.done + ' selesai · ' + (sum.wo - sum.done) + ' belum selesai'),
         e('span', { style: { font: SANS, color: C.muted } }, 'Tersimpan terakhir ' + (h.v.at ? new Date(h.v.at).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—')),
+        this.histBtns(e, 'Download history ' + d, k => this.onExport(k, this.histExport([{ date: d, snap: sn, at: h.v.at }], d))),
         e('input', { type: 'search', value: this.ui.histQ || '', placeholder: 'Cari WO, pelanggan, team, teknisi…', 'aria-label': 'Cari di history', onChange: ev => { this.ui.histQ = ev.target.value; this.onChange(); }, style: { flex: '1 1 220px', maxWidth: 340, padding: '6px 9px', border: '1px solid ' + C.line, borderRadius: 3, background: C.white, color: C.ink, font: SANS } })),
       ...teams.map((t, i) => e('section', { key: 't' + i, style: { border: '1px solid ' + C.line, borderRadius: 4, background: C.white, padding: '8px 10px' } },
         e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '3px 12px', marginBottom: 4 } },

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-14 (IDS: download Excel/CSV untuk history WO)
+
+### Added
+
+- Saat membuka tanggal yang sudah lewat, tombol Excel dan CSV tersedia untuk mengunduh history hari itu.
+- Saat membuka satu bulan, tombol Excel dan CSV mengunduh semua hari yang tersimpan di bulan itu dalam satu file. Hari ini tidak ikut, karena hari ini tetap memakai tombol download di board. Selama data diambil hari per hari, progresnya ditampilkan.
+- Isi file:
+  - Sheet Work orders: setiap WO di setiap team, berisi ETA, check-in, check-out, lama di lokasi, dan hasil akhir hari itu (Selesai, Check-in belum check-out, Terlewat, dan seterusnya). Juga berisi status teknisi, status pelanggan, status GX One, teknisi GX One, dan catatan. WO H+1 hari itu dan WO yang Cancelled atau Rescheduled ikut tercatat, masing-masing dengan alasannya.
+  - Sheet Per hari: ringkasan per tanggal.
+  - Sheet Per team: ringkasan per team per tanggal.
+- Snapshot history sekarang juga menyimpan kartu abu-abu Cancelled dan Rescheduled hari itu. Data ini hanya ada untuk hari-hari setelah versi ini aktif.
+- gxdispatch.js, import `?v=2026-12-14a`.
+
 ## 2026-12-12 (API jadwal IDS: rentang tanggal untuk history teknisi dan 404 kalau kosong, schedule.gs LIVE33)
 
 Permintaan tim IT GX One. Tampilan dan perilaku IDS tidak berubah.
