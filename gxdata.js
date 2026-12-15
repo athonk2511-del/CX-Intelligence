@@ -442,7 +442,7 @@ export function woLiveMaps(rows) {
 // The CSV work orders with the live list on top. Live wins for every CID it lists; a CSV work order that is still open
 // in the (older) file but no longer open in GX One counts as closed. A newer closed order of the CSV stays the latest.
 export function woOverlay(base, rows, since = 0) {
-  const L = woLiveMaps(rows), out = { ...base, src: 'api', WWR: new Map(), WCM: new Map(), fin: L.fin, cxl: L.cxl };
+  const L = woLiveMaps(rows), out = { ...base, src: 'api', WWR: new Map(), WCM: new Map(), fin: L.fin, cxl: L.cxl, st: L.all };
   ['WWR', 'WCM'].forEach(ty => {
     base[ty].forEach((w, cid) => {
       if (w.state > 1) { out[ty].set(cid, w); return; }
@@ -499,7 +499,7 @@ function woApply(m, base, live) {
   m.woBy = { WWR: all.WWR, WCM: all.WCM };
   m.woKey = key;
   if (on) {
-    m.woFin = all.fin; m.woCx = all.cxl || new Map();
+    m.woFin = all.fin; m.woCx = all.cxl || new Map(); m.woSt = all.st || null;
     m.woSrc = 'api'; m.woUpdated = live.at; m.loadedAt = live.at; m.woProblem = null;
     const has = new Set(Array.from({ length: m.count }, (x, i) => String(m.cid[i]).replace(/\D/g, '')));
     m.woNoCust = { WWR: 0, WCM: 0 };
@@ -554,7 +554,7 @@ export function idsFromRows(live, prev) {
     idsOnly: true, _S: S, lat: S.lat, lng: S.lng, status: S.status, product: S.product, branch: S.branch, cid: S.cid, uid: S.uid, name: S.name, area: S.area, variant: S.variant,
     start: S.start, blockAt: S.blockAt, endAt: S.endAt, mrc: S.mrc, wd: S.wd, wdInfo: S.wdInfo, cm: S.cm, cmInfo: S.cmInfo, products: S.products, branches: S.branches,
     statuses: MAP_STATUS, wdStatuses: WD_STATUS, wdTotal: all.WWR.size, wdMatched, cmTotal: all.WCM.size, cmMatched, noCoord: [], wo: { n: 0, pt: new Int32Array(0), type: new Uint8Array(0), t: new Float64Array(0) },
-    woBy: { WWR: all.WWR, WCM: all.WCM }, woFin: all.fin, woCx: all.cxl || new Map(), woNoMap: noMap, woKey: live.mode + '|' + live.hash + '|' + (live.rows ? 1 : 0),
+    woBy: { WWR: all.WWR, WCM: all.WCM }, woFin: all.fin, woCx: all.cxl || new Map(), woSt: all.st || null, woNoMap: noMap, woKey: live.mode + '|' + live.hash + '|' + (live.rows ? 1 : 0),
     woRep: live.rows ? new Map(rows.map(r => [r[0], { st: r[2], rep: r[10] || '', ci: +r[21] || 0 }])) : null,
     woSrc: live.rows ? 'api' : 'none', woUpdated: live.at || 0, loadedAt: live.at || Date.now(),
     woProblem: live.rows ? null : 'Live work orders from GX One could not be read: ' + String(live.problem || 'no data').replace(/\.+$/, '') + '.',

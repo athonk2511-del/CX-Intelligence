@@ -1115,7 +1115,7 @@ class Dispatch {
       const tm = this.techMap(finP.teams.length, finP), day = this.today(), inK = new Set(finK);
       m.woFin.forEach((w, k) => { if (!inK.has(k) && String(k).slice(0, 3) === this.type && w.tech && w.fin && ymd(new Date(w.fin)) === day && tm.find(w.tech, w.techId) != null) finT.push(k); });
     }
-    const sig = [bi, cfg.maxAge, cfg.blocked, cfg.prog, cfg.gridKm, JSON.stringify(cfg.jobTypes || null), cxKeys, fKeys, finK.join(','), finT.join(','), m.woCx ? m.woCx.size : 0].join('|');
+    const sig = [bi, cfg.maxAge, cfg.blocked, cfg.prog, cfg.gridKm, JSON.stringify(cfg.jobTypes || null), cxKeys, fKeys, finK.join(','), finT.join(','), m.woCx ? m.woCx.size : 0, m.woSt ? m.woSt.size : 0, finP && finP.js ? Object.keys(finP.js).length : 0, finP && finP.teams ? finP.teams.flat().length : 0].join('|');
     if (this._jobs && this._jobs.m === m && this._jobs.sig === sig) return this._jobs.v;
     if (this._zm !== m || this._zbi !== bi || this._zg !== cfg.gridKm) { this._zm = m; this._zbi = bi; this._zg = cfg.gridKm; this._zone = null; }
     const now = Date.now(), maxMs = (+cfg.maxAge || 0) * 86400e3;
@@ -1167,6 +1167,25 @@ class Dispatch {
         const tier = tierOf(w.prio), c = this.M.cellOf(m.lat[i], m.lng[i], cfg.gridKm * 1000);
         list.push({ key: k, i, type: this.type, wo: w.wo, cid: String(m.cid[i]), uid: m.uid[i] || '', name: m.name[i] || '', area: m.area ? m.area[i] || '' : '', lat: m.lat[i], lng: m.lng[i], t: w.t || 0, raw: w.raw || '',
           prog: false, cat: this.catOf(w.cat, w.prob), prob: w.prob || w.cat || '', prio: w.prio || '', noPrio: !tier, tier: tier || 'Normal', pend: false, forced: false, fin: w.fin, tech: w.tech || '', techId: w.techId || '', mates: w.mates || '', finT: isT.has(k), cell: { c: c[0], r: c[1], key: c[0] + ',' + c[1] } });
+      });
+    }
+    // 2026-12-15: a WO of today's team lists that left the live data while not open (Closed in GX One, but its row or its
+    // customer could not be read back) stays in its team as a finished job, from what the plan kept of it (P.js). Before,
+    // it left the list. A WO still in the data with an open status (filtered by the settings) or cancelled is not kept.
+    if (finP && finP.date === this.today() && Array.isArray(finP.teams) && finP.js) {
+      const in_ = new Set(list.concat(cx).map(j => j.key)), day = this.today();
+      finP.teams.flat().forEach(k => {
+        if (in_.has(k)) return;
+        const sn = finP.js[k], mt = this.st.meta[k] || {}; if (!sn || mt.cx) return;
+        const K = String(k).toUpperCase(), st = m.woSt ? m.woSt.get(K) : undefined;
+        if (m.woCx && m.woCx.has(K)) return;
+        if (st != null && !/closed|checked out/i.test(String(st))) return;
+        const w = m.woFin && m.woFin.get(k), co = mt.co != null && mt.coDay === day ? new Date(day + 'T' + hm(+mt.co) + ':00').getTime() : 0;
+        const fin = (w && w.fin) || co || (finP.lost && finP.lost[k]) || Date.now();
+        const [wo, cid, uid, name, area, lat, lng, cat, prob, tier, t, tech, techId] = sn, c = this.M.cellOf(lat, lng, cfg.gridKm * 1000);
+        in_.add(k);
+        list.push({ key: k, i: -1, type: this.type, wo, cid: String(cid), uid: uid || '', name: name || '', area: area || '', lat, lng, t: t || 0, raw: st || 'Closed', prog: false, cat, prob: prob || cat || '', prio: tier || '',
+          noPrio: false, tier: tier || 'Normal', pend: false, forced: false, fin, tech: (w && w.tech) || tech || '', techId: (w && w.techId) || techId || '', mates: '', lost: true, cell: { c: c[0], r: c[1], key: c[0] + ',' + c[1] } });
       });
     }
     // 2026-12-08: WO of today's teams cancelled in GX One: what the greyed card needs (the WO itself is no job any more).
@@ -1919,6 +1938,16 @@ class Dispatch {
     unknown.forEach(k => { gone[k] = now; });
     [...known].filter(isCx).forEach(k => { delete P.manual[k]; delete P.why[k]; });
     Object.keys(gone).forEach(k => { if (now - gone[k] > 3 * 864e5 && !(m.woSrc === 'api' && P.doneK && P.doneK[k] && J.by.has(k))) delete gone[k]; });
+    // 2026-12-15: what is needed to keep a team's WO in its list if its row later cannot be read back (see jobs()).
+    let jsCh = false;
+    if (P.date === day) {
+      const JS = P.js || (P.js = {}), LO = P.lost || (P.lost = {});
+      P.teams.forEach(t => t.forEach(k => {
+        const j = J.by.get(k); if (!j) return;
+        if (j.lost) { if (!LO[k]) { LO[k] = Date.now(); jsCh = true; } return; }
+        if (!JS[k] && isFinite(j.lat) && isFinite(j.lng)) { JS[k] = [j.wo, j.cid, j.uid || '', String(j.name || '').slice(0, 60), j.area || '', +(+j.lat).toFixed(6), +(+j.lng).toFixed(6), j.cat || '', j.prob || '', j.tier || '', j.t || 0, j.tech || '', j.techId || '']; jsCh = true; }
+      }));
+    }
     // 2026-12-08: a WO of today's team list cancelled in GX One stays in that list as a greyed card (0 min).
     if (P.date === day && J.cxg && J.cxg.size) P.teams.forEach((t, i) => t.forEach(k => { if (!J.by.has(k) && J.cxg.has(k)) this.ghostAdd(P, i, k, 'cancel', J.cxg.get(k), 'Cancelled di GX One'); }));
     P.teams = P.teams.map(t => t.filter(k => J.by.has(k)));
@@ -1956,7 +1985,7 @@ class Dispatch {
     const filled = this.fillIdle(P, J);
     let tidied = false;
     if (P.added) { const inPlan = new Set([...P.teams.flat(), ...P.next]); Object.keys(P.added).forEach(k => { if (!inPlan.has(k)) { delete P.added[k]; tidied = true; } }); }
-    if (fresh.length || drop || filled || tidied || resch || ghTidy || finPut || this._lateMarked !== undefined) { this._lateMarked = undefined; this.save(); }
+    if (fresh.length || drop || filled || tidied || resch || ghTidy || finPut || jsCh || this._lateMarked !== undefined) { this._lateMarked = undefined; this.save(); }
     return P;
   }
   // A WO that joined the plan after it was made (a later WO file upload) and that nobody has checked yet. The mark goes
@@ -2599,7 +2628,7 @@ class Dispatch {
     });
     const gone = P.gone || (P.gone = {}), now = Date.now();
     P.doneK = {}; P.hold = hold; done.concat(Object.keys(hold)).forEach(k => { gone[k] = now; P.doneK[k] = 1; });
-    P.date = today; P.ev = {}; delete P.ghost; delete P.pendS; delete P.e0; P.prov = false; P.reb = this.nowMin() >= this.st.cfg.rebAt ? today : null; P.touched = true; P.v = MOD_V;
+    P.date = today; P.ev = {}; delete P.ghost; delete P.pendS; delete P.e0; delete P.js; delete P.lost; P.prov = false; P.reb = this.nowMin() >= this.st.cfg.rebAt ? today : null; P.touched = true; P.v = MOD_V;
     this.stale = null; this.ui.newArmed = false;
     this.note('Plan of ' + this.fmtDay(from) + ' kept for ' + this.fmtDay(today) + ' as it was (same teams and order, no re-plan)' + (done.length ? '; ' + done.length + ' checked-out WO taken out' : '') + (slip.length ? '; ' + slip.length + ' WO started but not finished on ' + this.fmtDay(from, true) + ' got aging +' + AGING : '') + '. Customer confirmations and notes kept.');
     this.ver++; this.save(); this.onChange();

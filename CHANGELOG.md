@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-15 b (IDS: WO yang sudah selesai tidak lagi hilang dari list team)
+
+### Fixed
+
+- WO yang sudah Closed di GX One bisa hilang dari list team kalau barisnya atau data pelanggannya tidak terbaca lagi dari data live. Sekarang plan menyimpan data ringkas setiap WO di list team hari itu: nomor WO, CID, User ID, nama, area, koordinat, job, dan prioritas. Kalau WO tersebut hilang dari data padahal statusnya tidak open lagi, WO tetap tampil di team-nya sebagai pekerjaan selesai. Drive time dan work time-nya tetap dihitung.
+- Yang tetap dikeluarkan: WO yang Cancelled, dan WO yang masih ada di data dengan status open tapi tersaring oleh setting (misalnya max age atau akun Blocked).
+- gxdata.js meneruskan status semua WO dari data live (`woSt`) ke IDS.
+- gxdispatch.js dan gxdata.js, import `?v=2026-12-15b`.
+
 ## 2026-12-15 (IDS: ketepatan kedatangan teknisi dan tanggal WO dibuat)
 
 ### Added
