@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-15 d (Notifikasi update sistem)
+
+### Added
+
+- Tombol lonceng di header, di samping tombol Dark. Halaman membaca `version.json` dari server tiap 1 menit, dan juga saat tab kembali aktif, tanpa cache. Kalau ada versi yang lebih baru dari versi halaman yang sedang terbuka (`APP_V` di index.html), lonceng menampilkan angka merah berisi jumlah update. Kalau lonceng diklik, muncul daftar update, saran untuk reload, dan tombol "Reload sekarang".
+- Cara merilis update:
+  1. Tambahkan satu entri di paling atas `updates` di version.json.
+  2. Ubah `version` di version.json.
+  3. Ubah `APP_V` di index.html ke nilai yang sama.
+  4. Upload ke GitHub, lalu jalankan `git pull` di server.
+
+## 2026-12-15 c (IDS: WO selesai yang sempat hilang bisa kembali)
+
+### Fixed
+
+- WO yang sempat keluar dari list hari ini kini bisa masuk lagi ke list team teknisinya. Syaratnya GX One menunjukkan WO itu selesai hari ini oleh teknisi yang sudah di-link ke sebuah team. Sebelumnya tanda "gone" mencegah WO seperti ini kembali. Yang tetap dicegah hanya WO yang sudah di-check-out pada hari kerja sebelumnya.
+- gxdispatch.js, import `?v=2026-12-15c`.
+
 ## 2026-12-15 b (IDS: WO yang sudah selesai tidak lagi hilang dari list team)
 
 ### Fixed

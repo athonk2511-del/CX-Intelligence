@@ -1,0 +1,32 @@
+{
+  "version": "2026-12-15d",
+  "note": "Daftar update untuk notifikasi di dashboard. Setiap rilis: tambahkan satu entri di paling atas 'updates', ubah 'version', dan ubah APP_V di index.html ke nilai yang sama.",
+  "updates": [
+    {
+      "v": "2026-12-15d",
+      "date": "15 Des 2026",
+      "title": "Notifikasi update sistem",
+      "items": [
+        "Tombol lonceng di kanan atas menampilkan jumlah update baru dan tombol reload."
+      ]
+    },
+    {
+      "v": "2026-12-15c",
+      "date": "15 Des 2026",
+      "title": "IDS: WO selesai yang sempat hilang kembali ke list team",
+      "items": [
+        "WO yang Closed di GX One oleh teknisi team masuk lagi ke list team-nya, sesuai urutan jam check-in/closed.",
+        "Data ringkas WO di list team disimpan, jadi WO selesai tidak hilang walau datanya gagal terbaca."
+      ]
+    },
+    {
+      "v": "2026-12-15a",
+      "date": "15 Des 2026",
+      "title": "IDS: ketepatan kedatangan teknisi",
+      "items": [
+        "Tepat waktu / Delay / Lebih cepat vs ETA plan dan ETA janji di board, list, TV monitoring, history, dan download.",
+        "Tanggal WO dibuat di GX One ditampilkan."
+      ]
+    }
+  ]
+}

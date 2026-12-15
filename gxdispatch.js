@@ -1930,7 +1930,7 @@ class Dispatch {
     const upAt = m.woUpdated || 0;
     Object.keys(gone).forEach(k => { if (upAt > gone[k] && J.by.has(k) && !known.has(k) && (this.st.meta[k] || {}).stat !== 'checkout' && !(m.woSrc === 'api' && P.doneK && P.doneK[k])) delete gone[k]; });   // live: every snapshot is newer, so finished work of the day before stays out until a dispatcher adds it
     const unknown = [...known].filter(k => !J.by.has(k) && !isCx(k));
-    const fresh = J.list.filter(j => !known.has(j.key) && !gone[j.key] && !j.finT), inTeam = new Set(P.teams.flat()), finNew = J.list.filter(j => j.finT && !inTeam.has(j.key) && !gone[j.key]);   // also from H+1: done today by the team's technician
+    const fresh = J.list.filter(j => !known.has(j.key) && !gone[j.key] && !j.finT), inTeam = new Set(P.teams.flat()), finNew = J.list.filter(j => j.finT && !inTeam.has(j.key) && !(gone[j.key] && P.doneK && P.doneK[j.key]));   // 2026-12-15: a WO that dropped out earlier today comes back once GX One shows it finished by a team's technician   // also from H+1: done today by the team's technician
     this.behind = (unknown.length > 0 || fresh.length > 0) && (P.dataAt || 0) > (this.dataAt || 0) + (m.woSrc === 'api' ? 0 : 60000) && !this.skewOK;   // live: snapshot times come from one clock, so no tolerance
     if (this.behind) return P;
     let drop = unknown.length > 0 || [...known].some(isCx);
@@ -2151,7 +2151,7 @@ class Dispatch {
     list.slice().sort((a, b) => a.fin - b.fin).forEach(j => {
       const i = tm.find(j.tech, j.techId);
       if (i == null || i >= P.teams.length) { (P.gone || (P.gone = {}))[j.key] = Date.now(); return; }
-      P.next = P.next.filter(k => k !== j.key);
+      P.next = P.next.filter(k => k !== j.key); if (P.gone) delete P.gone[j.key];
       const t = P.teams[i], T = at(j); let pos = 0;
       t.forEach((k, n) => { const x = J.by.get(k); if (!x) return; const co = this.coOf(x), d = co != null ? co : this.ciOf(x); if (d != null && d <= T) pos = n + 1; });
       t.splice(pos, 0, j.key); delete P.why[j.key];

@@ -77,6 +77,26 @@
           <button class="gx-btn" type="button" onClick="{{ onLogout }}" style="height:34px;padding:0 12px;border:1px solid var(--gx-ln);border-radius:999px;background:var(--gx-sf);color:var(--gx-ink);font:500 12.5px 'Inter',system-ui,sans-serif;cursor:pointer">Log out</button>
         </span>
       </sc-if>
+      <span style="position:relative;display:inline-flex">
+        <button class="gx-btn" type="button" onClick="{{ onUpd }}" title="{{ updTitle }}" aria-label="{{ updTitle }}" style="position:relative;display:flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;border:1px solid var(--gx-ln);border-radius:999px;background:var(--gx-sf);color:var(--gx-ink);cursor:pointer">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path></svg>
+          <sc-if value="{{ updN }}" hint-placeholder-val="{{ false }}">
+            <span style="position:absolute;top:-5px;right:-5px;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:999px;background:#D9483B;color:#FFFFFF;font:700 10.5px/18px 'Inter',system-ui,sans-serif;text-align:center;animation:gxpulse 2.4s ease-in-out infinite">{{ updN }}</span>
+          </sc-if>
+        </button>
+        <sc-if value="{{ updOpen }}" hint-placeholder-val="{{ false }}">
+          <div role="dialog" aria-label="Update sistem" style="position:absolute;top:42px;right:0;z-index:60;width:340px;max-width:calc(100vw - 24px);padding:14px 16px;border:1px solid var(--gx-ln);border-radius:12px;background:var(--gx-sf);color:var(--gx-ink);box-shadow:0 12px 32px rgba(0,0,0,0.18)">
+            <div style="font:600 14px 'Inter',system-ui,sans-serif;margin-bottom:6px">{{ updHead }}</div>
+            <div style="font:400 12.5px/1.55 'Inter',system-ui,sans-serif;color:var(--gx-text);white-space:pre-line;max-height:260px;overflow-y:auto">{{ updText }}</div>
+            <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+              <button class="gx-btn" type="button" onClick="{{ onUpdClose }}" style="height:32px;padding:0 12px;border:1px solid var(--gx-ln);border-radius:999px;background:var(--gx-sf);color:var(--gx-ink);font:500 12.5px 'Inter',system-ui,sans-serif;cursor:pointer">Nanti</button>
+              <sc-if value="{{ updN }}" hint-placeholder-val="{{ false }}">
+                <button class="gx-btn" type="button" onClick="{{ onUpdReload }}" style="height:32px;padding:0 14px;border:0;border-radius:999px;background:#F9C900;color:#0B0B0A;font:600 12.5px 'Inter',system-ui,sans-serif;cursor:pointer">Reload sekarang</button>
+              </sc-if>
+            </div>
+          </div>
+        </sc-if>
+      </span>
       <button class="gx-btn" type="button" onClick="{{ onTheme }}" title="{{ themeTitle }}" aria-label="{{ themeTitle }}" style="display:flex;align-items:center;gap:7px;height:34px;padding:0 12px;border:1px solid var(--gx-ln);border-radius:999px;background:var(--gx-sf2);color:var(--gx-ink);font:500 12.5px 'Inter',system-ui,sans-serif;cursor:pointer;white-space:nowrap">
         <sc-if value="{{ isDark }}" hint-placeholder-val="{{ true }}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg></sc-if>
         <sc-if value="{{ isLight }}" hint-placeholder-val="{{ false }}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"></path></svg></sc-if>
@@ -218,6 +238,9 @@
 
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props="{&quot;sheetUrl&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;https://docs.google.com/spreadsheets/d/16_wxt9NtC61vaww_7HIW15PNrY6E-iPQDfBbllM-jg4/edit&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Data source&quot;},&quot;frtSla&quot;:{&quot;editor&quot;:&quot;range&quot;,&quot;default&quot;:5,&quot;min&quot;:1,&quot;max&quot;:30,&quot;step&quot;:1,&quot;unit&quot;:&quot; min&quot;,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Service levels&quot;},&quot;rtSla&quot;:{&quot;editor&quot;:&quot;range&quot;,&quot;default&quot;:2,&quot;min&quot;:1,&quot;max&quot;:15,&quot;step&quot;:1,&quot;unit&quot;:&quot; min&quot;,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Service levels&quot;},&quot;topN&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;default&quot;:12,&quot;min&quot;:5,&quot;max&quot;:40,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Display&quot;}}">
+// Version of this page (2026-12-15). Raise it together with "version" in version.json at every release: open pages
+// then show the update bell (see updPoll).
+const APP_V = '2026-12-15d';
 class Component extends DCLogic {
   state = {
     view: 'overview', period: 'all', branch: 'all', navOpen: true, mapShowF: false,
@@ -268,13 +291,14 @@ class Component extends DCLogic {
   }
   isStale(k) { return !!(this.stale && this.stale.has(k)); }
 
-  componentWillUnmount() { clearInterval(this._woT); document.removeEventListener('visibilitychange', this.onWake); window.removeEventListener('online', this.onWake); if (this.offCsv) this.offCsv(); clearTimeout(this._csvT); window.removeEventListener('resize', this.onResize); window.removeEventListener('keydown', this.onUndoKey); document.removeEventListener('fullscreenchange', this.onFsChange); if (this.mapApi) this.mapApi.destroy(); if (this.track) this.track.stop(); clearInterval(this.playTimer); }
+  componentWillUnmount() { clearInterval(this._woT); clearInterval(this._updT); document.removeEventListener('visibilitychange', this.onWake); window.removeEventListener('online', this.onWake); if (this.offCsv) this.offCsv(); clearTimeout(this._csvT); window.removeEventListener('resize', this.onResize); window.removeEventListener('keydown', this.onUndoKey); document.removeEventListener('fullscreenchange', this.onFsChange); if (this.mapApi) this.mapApi.destroy(); if (this.track) this.track.stop(); clearInterval(this.playTimer); }
 
   async componentDidMount() {
     window.addEventListener('resize', this.onResize);
     this._woT = setInterval(this.woPoll, 60000);
+    this._updT = setInterval(this.updPoll, 60000); setTimeout(this.updPoll, 5000);
     // A tab that slept or a connection that came back reads the live work orders at once.
-    this.onWake = () => { if (document.visibilityState !== 'hidden' && Date.now() - (this._woPollAt || 0) > 15000) this.woPoll(); };
+    this.onWake = () => { if (document.visibilityState !== 'hidden') this.updPoll(); if (document.visibilityState !== 'hidden' && Date.now() - (this._woPollAt || 0) > 15000) this.woPoll(); };
     document.addEventListener('visibilitychange', this.onWake); window.addEventListener('online', this.onWake);
     this.navTimer = setTimeout(() => this.setState({ navOpen: false }), 3000);
     this.onUndoKey = ev => {
@@ -1596,7 +1620,7 @@ class Component extends DCLogic {
   ensureDispatch() {
     if (this.DSPS || this.dspLoading) return;
     this.dspLoading = true;
-    Promise.all([import('./gxdispatch.js?v=2026-12-15b'), import('./gxmap.js?v=2026-12-05b')]).then(([X, M]) => {
+    Promise.all([import('./gxdispatch.js?v=2026-12-15c'), import('./gxmap.js?v=2026-12-05b')]).then(([X, M]) => {
       this.GM = this.GM || M;
       const mk = type => {
         const d = X.createDispatch({ React, map: M, type, palette: Component.TEAM_PAL, onChange: () => this.setState(s => ({ dspTick: s.dspTick + 1 })) });
@@ -3460,6 +3484,21 @@ class Component extends DCLogic {
     if (document.documentElement.getAttribute('data-gx-theme') !== this._theme) document.documentElement.setAttribute('data-gx-theme', this._theme);
     return this._theme;
   }
+  /* ---------- system update notice (2026-12-15) ----------
+     APP_V is the version this page was loaded with. version.json on the server lists the releases; every minute (and when
+     the tab wakes) the page reads it without cache. Releases newer than APP_V are counted on the bell; opening it shows
+     what changed and offers a reload. A release = upload the new files AND raise APP_V here and "version" in version.json. */
+  updPoll = async () => {
+    try {
+      const r = await fetch('./version.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return;
+      const v = await r.json(), L = (Array.isArray(v.updates) ? v.updates : []).filter(u => u && String(u.v || '') > APP_V);
+      const sig = L.map(u => u.v).join(',');
+      if (sig !== ((this.state.upd || {}).sig || '')) this.setState({ upd: { sig, list: L } });
+    } catch (e) {}
+  };
+  onUpd = () => this.setState({ updOpen: !this.state.updOpen });
+  onUpdClose = () => this.setState({ updOpen: false });
+  onUpdReload = () => { try { location.reload(); } catch (e) {} };
   toggleTheme = () => {
     this._theme = this.theme() === 'dark' ? 'light' : 'dark';
     try { localStorage.setItem('gx-theme', this._theme); } catch (e) {}
@@ -3609,7 +3648,13 @@ class Component extends DCLogic {
       })(),
       ...(() => {
         const dark = this.theme() === 'dark';
-        return { isDark: dark, isLight: !dark, themeLabel: dark ? 'Light' : 'Dark', themeTitle: dark ? 'Switch to light mode' : 'Switch to dark mode', onTheme: this.toggleTheme,
+        const U = (S.upd && S.upd.list) || [], n = U.length;
+        const txt = n ? 'Versi baru sudah tersedia di server. Simpan pekerjaan yang sedang diketik, lalu reload halaman supaya dashboard memakai versi terbaru.\n\n'
+          + U.slice().sort((a, b) => a.v < b.v ? 1 : -1).map(u => '• ' + (u.date ? u.date + ' — ' : '') + (u.title || u.v) + (Array.isArray(u.items) && u.items.length ? '\n' + u.items.map(x => '   – ' + x).join('\n') : '')).join('\n\n')
+          : 'Dashboard ini sudah memakai versi terbaru (' + APP_V + ').';
+        Object.assign(this._updV || (this._updV = {}), { updN: n ? String(n) : '', updOpen: !!S.updOpen, updHead: n ? 'Ada ' + n + ' update sistem terbaru' : 'Tidak ada update baru', updText: txt,
+          updTitle: n ? n + ' update sistem terbaru: klik untuk detail' : 'Notifikasi update sistem', onUpd: this.onUpd, onUpdClose: this.onUpdClose, onUpdReload: this.onUpdReload });
+        return { ...this._updV, isDark: dark, isLight: !dark, themeLabel: dark ? 'Light' : 'Dark', themeTitle: dark ? 'Switch to light mode' : 'Switch to dark mode', onTheme: this.toggleTheme,
           motionClass: /^dispatch/.test(S.view) ? 'gx-still' : 'gx-motion' };
       })(),
       viewTitle: view.title, viewSub: view.sub,
