@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-15 (IDS: ketepatan kedatangan teknisi dan tanggal WO dibuat)
+
+### Added
+
+- Setiap WO di list team hari ini dinilai ketepatan kedatangannya. Check-in dibandingkan dengan dua ETA yang dikunci:
+  - **ETA plan:** ETA saat shift team mulai. Kalau WO baru masuk list setelah itu, dipakai ETA saat WO pertama kali masuk.
+  - **ETA janji:** ETA terakhir yang dijanjikan ke pelanggan sebelum teknisi tiba. Sumbernya jendela follow-up yang diambil dispatcher setelah check-in sebelumnya, atau ETA saat status pelanggan diubah ke Confirmed.
+- Hasil penilaian:
+  - Tepat waktu: check-in ±30 menit dari ETA.
+  - Lebih cepat: lebih dari 30 menit sebelum ETA.
+  - Delay: lebih dari 30 menit sesudah ETA.
+  - Belum tiba, lewat ETA: sudah lewat ETA + 30 menit tapi belum check-in (untuk hari ini).
+  - Tidak didatangi: tidak pernah check-in (di history). WO yang Cancelled atau Rescheduled tidak dihitung.
+- Tampil di keterangan setiap WO pada board dan list, di bar ringkasan "Ketepatan kedatangan hari ini" di atas board, di TV monitoring (lencana P/J per WO, bar ringkasan, dan 2 KPI baru), serta di history per tanggal.
+- Tanggal dan jam WO dibuat di GX One tampil di keterangan WO, di TV monitoring, dan di history.
+- Download Excel/CSV, baik untuk hari ini maupun history, mendapat kolom tambahan: Dibuat di GX One, ETA plan, selisih dan ketepatan vs ETA plan, ETA janji, sumber janji, serta selisih dan ketepatan vs ETA janji. Sheet Per team dan Per hari mendapat jumlah Tepat waktu, Delay, Lebih cepat, dan Tidak didatangi untuk masing-masing patokan.
+- ETA plan dan ETA janji baru tersimpan mulai hari versi ini aktif. History hari-hari sebelumnya tidak punya penilaian ketepatan.
+- gxdispatch.js, import `?v=2026-12-15a`.
+
 ## 2026-12-14 (IDS: download Excel/CSV untuk history WO)
 
 ### Added
