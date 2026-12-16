@@ -1,7 +1,16 @@
 {
-  "version": "2026-12-15d",
+  "version": "2026-12-16a",
   "note": "Daftar update untuk notifikasi di dashboard. Setiap rilis: tambahkan satu entri di paling atas 'updates', ubah 'version', dan ubah APP_V di index.html ke nilai yang sama.",
   "updates": [
+    {
+      "v": "2026-12-16a",
+      "date": "16 Des 2026",
+      "title": "IDS: peta tidak lagi reset, laporan ketepatan & alasan delay",
+      "items": [
+        "Peta IDS tidak lagi kembali ke tampilan awal setiap ada perubahan plan dari dispatcher lain.",
+        "Persentase tepat waktu, delay, lebih cepat, dan alasan keterlambatan di board, TV, history, dan download."
+      ]
+    },
     {
       "v": "2026-12-15d",
       "date": "15 Des 2026",

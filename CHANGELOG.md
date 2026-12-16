@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-16 (IDS: peta tidak reset, laporan ketepatan dan alasan delay)
+
+### Fixed
+
+- Peta IDS kembali ke tampilan awal (zoom ke semua route) setiap kali ada sinkronisasi plan bersama, yaitu saat dispatcher lain mengubah sesuatu atau layar sendiri menyimpan. Penyebabnya, layer peta dibuat ulang dengan perintah zoom-ke-semua-route. Sekarang zoom otomatis hanya terjadi saat cabang berganti atau peta baru dibuat. Posisi dan zoom yang sedang dipakai tidak diganggu.
+
+### Added
+
+- Bar "Ketepatan kedatangan hari ini" menampilkan persentase untuk Tepat waktu, Delay, Lebih cepat, dan Belum tiba. Persentase dihitung dari WO yang sudah bisa dinilai. Tombol "Laporan & alasan delay" membuka:
+  - ringkasan per patokan (ETA plan dan ETA janji);
+  - alasan keterlambatan, dengan jumlah dan persen dari WO yang terlambat;
+  - tabel per team;
+  - daftar WO yang terlambat, masing-masing dengan pilihan alasan dan catatan.
+- Alasan diisi otomatis dari kejadian hari itu. Urutan pengecekannya: gamas yang ditangani team sebelum tiba; WO sebelumnya melebihi durasi rencana lebih dari 15 menit atau masih dikerjakan; WO pertama terlambat sejak awal shift; selain itu dianggap perjalanan lebih lama. Dispatcher bisa menggantinya dengan: Menunggu atau permintaan pelanggan, Lokasi sulit ditemukan, Kendaraan atau peralatan bermasalah, Teknisi berhenti atau tidak bergerak, atau Lainnya.
+- TV monitoring menampilkan persentase di bar ringkasan.
+- History menyimpan alasan keterlambatan. Tampilan per tanggal menampilkan persentase dan ringkasan alasan.
+- Download Excel:
+  - Kolom baru: Alasan terlambat, Catatan alasan, dan Alasan dari (Otomatis atau Dispatcher).
+  - Sheet baru Ketepatan, berisi persentase per patokan dan alasan untuk hari ini.
+  - Download history mendapat sheet Ketepatan dan Alasan terlambat.
+- gxdispatch.js, import `?v=2026-12-16a`. APP_V `2026-12-16a`.
+
 ## 2026-12-15 d (Notifikasi update sistem)
 
 ### Added
