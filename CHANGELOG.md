@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-16 b (IDS: ETA janji diganti ETA live)
+
+### Changed
+
+- Patokan kedua untuk ketepatan kedatangan sekarang **ETA live**, menggantikan ETA janji. ETA live adalah ETA yang dikunci otomatis saat WO sebelumnya di route yang sama di-check-out. Untuk WO pertama, ETA live dikunci saat awal shift. Patokan ini mengukur perjalanan dari WO sebelumnya saja, sehingga keterlambatan dari WO-WO sebelumnya tidak ikut terhitung.
+- Follow-up dispatcher dan status Confirmed tidak lagi mengunci ETA.
+- Kolom download "ETA janji ke pelanggan" dan "Sumber janji" diganti "ETA live (dikunci)" dan "ETA live dikunci saat" (Awal shift, atau Check-out WO sebelumnya). Lencana J di TV menjadi L.
+- History 15 dan 16 Desember sebelum versi ini masih berisi ETA janji di kolom yang sekarang bernama ETA live.
+- gxdispatch.js, import `?v=2026-12-16b`. APP_V `2026-12-16b`.
+
 ## 2026-12-16 (IDS: peta tidak reset, laporan ketepatan dan alasan delay)
 
 ### Fixed

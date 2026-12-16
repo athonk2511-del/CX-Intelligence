@@ -240,7 +240,7 @@
 <script type="text/x-dc" data-dc-script data-props="{&quot;sheetUrl&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;https://docs.google.com/spreadsheets/d/16_wxt9NtC61vaww_7HIW15PNrY6E-iPQDfBbllM-jg4/edit&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Data source&quot;},&quot;frtSla&quot;:{&quot;editor&quot;:&quot;range&quot;,&quot;default&quot;:5,&quot;min&quot;:1,&quot;max&quot;:30,&quot;step&quot;:1,&quot;unit&quot;:&quot; min&quot;,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Service levels&quot;},&quot;rtSla&quot;:{&quot;editor&quot;:&quot;range&quot;,&quot;default&quot;:2,&quot;min&quot;:1,&quot;max&quot;:15,&quot;step&quot;:1,&quot;unit&quot;:&quot; min&quot;,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Service levels&quot;},&quot;topN&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;default&quot;:12,&quot;min&quot;:5,&quot;max&quot;:40,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Display&quot;}}">
 // Version of this page (2026-12-15). Raise it together with "version" in version.json at every release: open pages
 // then show the update bell (see updPoll).
-const APP_V = '2026-12-16a';
+const APP_V = '2026-12-16b';
 class Component extends DCLogic {
   state = {
     view: 'overview', period: 'all', branch: 'all', navOpen: true, mapShowF: false,
@@ -1620,7 +1620,7 @@ class Component extends DCLogic {
   ensureDispatch() {
     if (this.DSPS || this.dspLoading) return;
     this.dspLoading = true;
-    Promise.all([import('./gxdispatch.js?v=2026-12-16a'), import('./gxmap.js?v=2026-12-05b')]).then(([X, M]) => {
+    Promise.all([import('./gxdispatch.js?v=2026-12-16b'), import('./gxmap.js?v=2026-12-05b')]).then(([X, M]) => {
       this.GM = this.GM || M;
       const mk = type => {
         const d = X.createDispatch({ React, map: M, type, palette: Component.TEAM_PAL, onChange: () => this.setState(s => ({ dspTick: s.dspTick + 1 })) });

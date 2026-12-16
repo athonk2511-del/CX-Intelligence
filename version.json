@@ -1,7 +1,16 @@
 {
-  "version": "2026-12-16a",
+  "version": "2026-12-16b",
   "note": "Daftar update untuk notifikasi di dashboard. Setiap rilis: tambahkan satu entri di paling atas 'updates', ubah 'version', dan ubah APP_V di index.html ke nilai yang sama.",
   "updates": [
+    {
+      "v": "2026-12-16b",
+      "date": "16 Des 2026",
+      "title": "IDS: patokan ketepatan menjadi ETA plan dan ETA live",
+      "items": [
+        "ETA janji diganti ETA live: ETA yang dikunci saat WO sebelumnya check-out (WO pertama: saat awal shift).",
+        "Label J di TV menjadi L."
+      ]
+    },
     {
       "v": "2026-12-16a",
       "date": "16 Des 2026",
