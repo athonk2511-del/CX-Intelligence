@@ -77,6 +77,10 @@
           <button class="gx-btn" type="button" onClick="{{ onLogout }}" style="height:34px;padding:0 12px;border:1px solid var(--gx-ln);border-radius:999px;background:var(--gx-sf);color:var(--gx-ink);font:500 12.5px 'Inter',system-ui,sans-serif;cursor:pointer">Log out</button>
         </span>
       </sc-if>
+      <span data-noi18n="1" role="group" aria-label="Bahasa / Language" style="display:inline-flex;height:34px;padding:3px;box-sizing:border-box;border:1px solid var(--gx-ln);border-radius:999px;background:var(--gx-sf2)">
+        <button class="gx-btn" type="button" onClick="{{ onLangEn }}" title="English" aria-pressed="{{ langEnOn }}" style="height:26px;padding:0 10px;border:0;border-radius:999px;background:{{ langEnBg }};color:{{ langEnFg }};font:600 12px 'Inter',system-ui,sans-serif;cursor:pointer">EN</button>
+        <button class="gx-btn" type="button" onClick="{{ onLangId }}" title="Bahasa Indonesia" aria-pressed="{{ langIdOn }}" style="height:26px;padding:0 10px;border:0;border-radius:999px;background:{{ langIdBg }};color:{{ langIdFg }};font:600 12px 'Inter',system-ui,sans-serif;cursor:pointer">ID</button>
+      </span>
       <span style="position:relative;display:inline-flex">
         <button class="gx-btn" type="button" onClick="{{ onUpd }}" title="{{ updTitle }}" aria-label="{{ updTitle }}" style="position:relative;display:flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;border:1px solid var(--gx-ln);border-radius:999px;background:var(--gx-sf);color:var(--gx-ink);cursor:pointer">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path></svg>
@@ -240,7 +244,7 @@
 <script type="text/x-dc" data-dc-script data-props="{&quot;sheetUrl&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;https://docs.google.com/spreadsheets/d/16_wxt9NtC61vaww_7HIW15PNrY6E-iPQDfBbllM-jg4/edit&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Data source&quot;},&quot;frtSla&quot;:{&quot;editor&quot;:&quot;range&quot;,&quot;default&quot;:5,&quot;min&quot;:1,&quot;max&quot;:30,&quot;step&quot;:1,&quot;unit&quot;:&quot; min&quot;,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Service levels&quot;},&quot;rtSla&quot;:{&quot;editor&quot;:&quot;range&quot;,&quot;default&quot;:2,&quot;min&quot;:1,&quot;max&quot;:15,&quot;step&quot;:1,&quot;unit&quot;:&quot; min&quot;,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Service levels&quot;},&quot;topN&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;default&quot;:12,&quot;min&quot;:5,&quot;max&quot;:40,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Display&quot;}}">
 // Version of this page (2026-12-15). Raise it together with "version" in version.json at every release: open pages
 // then show the update bell (see updPoll).
-const APP_V = '2026-12-17c';
+const APP_V = '2026-12-17d';
 class Component extends DCLogic {
   state = {
     view: 'overview', period: 'all', branch: 'all', navOpen: true, mapShowF: false,
@@ -297,6 +301,7 @@ class Component extends DCLogic {
     window.addEventListener('resize', this.onResize);
     this._woT = setInterval(this.woPoll, 60000);
     this._updT = setInterval(this.updPoll, 60000); setTimeout(this.updPoll, 5000);
+    import('./gxi18n.js?v=2026-12-17d').then(M => { this.I18N = M; this.setState({ lang: M.startI18n() }); }).catch(() => {});   // language switch (2026-12-17)
     // A tab that slept or a connection that came back reads the live work orders at once.
     this.onWake = () => { if (document.visibilityState !== 'hidden') this.updPoll(); if (document.visibilityState !== 'hidden' && Date.now() - (this._woPollAt || 0) > 15000) this.woPoll(); };
     document.addEventListener('visibilitychange', this.onWake); window.addEventListener('online', this.onWake);
@@ -1620,7 +1625,7 @@ class Component extends DCLogic {
   ensureDispatch() {
     if (this.DSPS || this.dspLoading) return;
     this.dspLoading = true;
-    Promise.all([import('./gxdispatch.js?v=2026-12-17c'), import('./gxmap.js?v=2026-12-05b')]).then(([X, M]) => {
+    Promise.all([import('./gxdispatch.js?v=2026-12-17d'), import('./gxmap.js?v=2026-12-05b')]).then(([X, M]) => {
       this.GM = this.GM || M;
       const mk = type => {
         const d = X.createDispatch({ React, map: M, type, palette: Component.TEAM_PAL, onChange: () => this.setState(s => ({ dspTick: s.dspTick + 1 })) });
@@ -3496,6 +3501,7 @@ class Component extends DCLogic {
       if (sig !== ((this.state.upd || {}).sig || '')) this.setState({ upd: { sig, list: L } });
     } catch (e) {}
   };
+  setLang = l => { if (this.I18N) this.I18N.setLang(l); this.setState({ lang: l }); };
   onUpd = () => this.setState({ updOpen: !this.state.updOpen });
   onUpdClose = () => this.setState({ updOpen: false });
   onUpdReload = () => { try { location.reload(); } catch (e) {} };
@@ -3654,6 +3660,9 @@ class Component extends DCLogic {
           : 'Dashboard ini sudah memakai versi terbaru (' + APP_V + ').';
         Object.assign(this._updV || (this._updV = {}), { updN: n ? String(n) : '', updOpen: !!S.updOpen, updHead: n ? 'Ada ' + n + ' update sistem terbaru' : 'Tidak ada update baru', updText: txt,
           updTitle: n ? n + ' update sistem terbaru: klik untuk detail' : 'Notifikasi update sistem', onUpd: this.onUpd, onUpdClose: this.onUpdClose, onUpdReload: this.onUpdReload });
+        const li = S.lang === 'id';
+        Object.assign(this._updV, { onLangEn: () => this.setLang('en'), onLangId: () => this.setLang('id'), langEnOn: !li, langIdOn: li,
+          langEnBg: li ? 'transparent' : '#F9C900', langEnFg: li ? 'var(--gx-ink)' : '#0B0B0A', langIdBg: li ? '#F9C900' : 'transparent', langIdFg: li ? '#0B0B0A' : 'var(--gx-ink)' });
         return { ...this._updV, isDark: dark, isLight: !dark, themeLabel: dark ? 'Light' : 'Dark', themeTitle: dark ? 'Switch to light mode' : 'Switch to dark mode', onTheme: this.toggleTheme,
           motionClass: /^dispatch/.test(S.view) ? 'gx-still' : 'gx-motion' };
       })(),

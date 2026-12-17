@@ -1,7 +1,16 @@
 {
-  "version": "2026-12-17c",
+  "version": "2026-12-17d",
   "note": "Daftar update untuk notifikasi di dashboard. Setiap rilis: tambahkan satu entri di paling atas 'updates', ubah 'version', dan ubah APP_V di index.html ke nilai yang sama.",
   "updates": [
+    {
+      "v": "2026-12-17d",
+      "date": "17 Des 2026",
+      "title": "Satu ETA untuk ketepatan kedatangan, pilihan bahasa EN / ID",
+      "items": [
+        "Ketepatan kedatangan sekarang memakai satu ETA saja. WO pertama dinilai dengan ETA plan, dan WO berikutnya dengan ETA yang dikunci saat WO sebelumnya check-out.",
+        "Tombol EN / ID di samping tombol Dark untuk mengganti bahasa tampilan."
+      ]
+    },
     {
       "v": "2026-12-17c",
       "date": "17 Des 2026",

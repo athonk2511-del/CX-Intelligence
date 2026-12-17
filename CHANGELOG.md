@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-17 d (IDS: satu ETA untuk ketepatan, pilihan bahasa EN / ID)
+
+### Changed
+
+- Ketepatan kedatangan sekarang dinilai dengan satu ETA saja:
+  - WO pertama di route memakai ETA plan, yaitu ETA yang dikunci saat shift team mulai.
+  - WO berikutnya memakai ETA yang dikunci saat WO sebelumnya di route yang sama di-check-out.
+- Semua tampilan yang tadinya punya dua patokan sekarang hanya punya satu, yaitu "ETA": bar ringkasan, laporan & alasan delay, TV, history, dan download. Lencana P/L di TV juga digabung menjadi satu.
+- Kolom download menjadi: ETA (dikunci), ETA dikunci saat, Selisih vs ETA (menit), dan Ketepatan kedatangan.
+- Untuk history sebelum versi ini: kalau baris punya ETA live, itu yang dipakai. Kalau tidak ada, dipakai ETA plan.
+
+### Added
+
+- Tombol bahasa **EN / ID** di header, di samping tombol Dark. Pilihan bahasa diingat per browser.
+- Modul baru `gxi18n.js` menerjemahkan teks yang dikenalnya langsung di layar, yaitu menu, tombol, judul kolom, status, placeholder, dan tooltip. Teks yang belum ada di kamus, nama, angka, catatan, dan data dari GX One tetap seperti aslinya.
+- Untuk menambah terjemahan, cukup tambahkan pasangan `[English, Indonesia]` ke `PAIRS` di gxi18n.js.
+- gxdispatch.js, import `?v=2026-12-17d`. Ditambah gxi18n.js `?v=2026-12-17d`. APP_V `2026-12-17d`.
+
 ## 2026-12-17 c (IDS: setup team per hari)
 
 ### Changed

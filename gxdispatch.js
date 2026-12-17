@@ -2459,15 +2459,15 @@ class Dispatch {
     const cols = ['Tanggal', 'Cabang', 'Tipe', 'Team', 'Teknisi (team)', 'Hub', 'Area kerja', 'Urutan', 'Nomor WO', 'CID', 'User ID', 'Pelanggan', 'Area', 'Pekerjaan', 'Prioritas',
       'ETA', 'Perkiraan selesai', 'Check-in', 'Check-out', 'Lama di lokasi (menit)', 'Hasil akhir hari itu', 'Status teknisi', 'Status pelanggan', 'Status GX One', 'Teknisi GX One',
       'Terlewat dari tanggal', 'Alasan H+1 / batal', 'Catatan', 'Tersimpan terakhir',
-      'Dibuat di GX One', 'ETA plan (dikunci)', 'Selisih vs ETA plan (menit)', 'Ketepatan vs ETA plan', 'ETA live (dikunci)', 'ETA live dikunci saat', 'Selisih vs ETA live (menit)', 'Ketepatan vs ETA live',
+      'Dibuat di GX One', 'ETA (dikunci)', 'ETA dikunci saat', 'Selisih vs ETA (menit)', 'Ketepatan kedatangan',
       'Alasan terlambat', 'Catatan alasan', 'Alasan dari'];
     const whyN = {}; let lateN = 0;
     const WX = r => { const c = r[21] || ''; if (!c) return ['', '', '']; lateN++; whyN[c] = (whyN[c] || 0) + 1; return [LATE_WHY[c] || c, r[22] || '', r[23] ? 'Otomatis' : 'Dispatcher']; };
     const PX = r => { const x = this.histPunct(r), f = y => y ? [tm(y.base), y.d == null ? '' : y.d, y.cls ? PUNCT[y.cls][0] : ''] : ['', '', ''], a = f(x.plan), b = f(x.prom);
-      return { x, cells: [created(r[17]), a[0], a[1], a[2], b[0], x.prom ? x.prom.src || '' : '', b[1], b[2]] }; };
-    const cnt = () => ({ plan: { ontime: 0, late: 0, early: 0, miss: 0 }, prom: { ontime: 0, late: 0, early: 0, miss: 0 } }), add = (c, x) => ['plan', 'prom'].forEach(b => { const y = x[b]; if (y && y.cls && c[b][y.cls] != null) c[b][y.cls]++; });
-    const cntCells = c => ['plan', 'prom'].flatMap(b => [c[b].ontime, c[b].late, c[b].early, c[b].miss]);
-    const pad8 = ['', '', '', '', '', '', '', ''];
+      return { x, cells: [created(r[17]), b[0], x.prom ? x.prom.src || '' : '', b[1], b[2]] }; };
+    const cnt = () => ({ prom: { ontime: 0, late: 0, early: 0, miss: 0 } }), add = (c, x) => ['prom'].forEach(b => { const y = x[b]; if (y && y.cls && c[b][y.cls] != null) c[b][y.cls]++; });
+    const cntCells = c => ['prom'].flatMap(b => [c[b].ontime, c[b].late, c[b].early, c[b].miss]);
+    const pad8 = ['', '', '', '', ''];
     const wo = [], per = [], day = [];
     days.forEach(({ date, snap, at }) => {
       if (!snap) return;
@@ -2492,19 +2492,19 @@ class Dispatch {
       day.push([date, branch, this.type, S.teams, S.wo, S.done, S.wo - S.done, (snap.next || []).length, (snap.ghost || []).filter(g => g[6] === 'cancel').length, (snap.ghost || []).filter(g => g[6] !== 'cancel').length, S.technicians, saved, ...cntCells(dc)]);
     });
     // Percentages over the whole download, and the reasons of the late ones.
-    const tot = cnt(); day.forEach(r => { const v = r.slice(-8); ['plan', 'prom'].forEach((b, bi) => { ['ontime', 'late', 'early', 'miss'].forEach((c, ci) => { tot[b][c] += +v[bi * 4 + ci] || 0; }); }); });
+    const tot = cnt(); day.forEach(r => { const v = r.slice(-4); ['prom'].forEach((b, bi) => { ['ontime', 'late', 'early', 'miss'].forEach((c, ci) => { tot[b][c] += +v[bi * 4 + ci] || 0; }); }); });
     const rep = [];
-    [['vs ETA plan', 'plan'], ['vs ETA live', 'prom']].forEach(([l, b]) => { const y = tot[b], n = y.ontime + y.late + y.early + y.miss;
+    [['vs ETA', 'prom']].forEach(([l, b]) => { const y = tot[b], n = y.ontime + y.late + y.early + y.miss;
       rep.push([l, n, y.ontime, pctOf(y.ontime, n), y.late, pctOf(y.late, n), y.early, pctOf(y.early, n), y.miss, pctOf(y.miss, n)]); });
     const why2 = Object.keys(whyN).sort((a, b) => whyN[b] - whyN[a]).map(k => [LATE_WHY[k] || k, whyN[k], pctOf(whyN[k], lateN)]);
     return {
       file: 'IDS ' + this.type + ' ' + (branch || 'semua') + ' history ' + label,
       sheets: [
         { name: 'Work orders', cols, rows: wo, widths: { 'Pelanggan': 26, 'Nomor WO': 22, 'Teknisi (team)': 30, 'Teknisi GX One': 26, 'Catatan': 30, 'Area': 22, 'Hasil akhir hari itu': 30, 'Alasan H+1 / batal': 28 } },
-        { name: 'Per hari', cols: ['Tanggal', 'Cabang', 'Tipe', 'Team', 'WO di team', 'Selesai', 'Belum selesai', 'H+1', 'Cancelled', 'Rescheduled', 'Teknisi', 'Tersimpan terakhir', 'Tepat waktu (plan)', 'Delay (plan)', 'Lebih cepat (plan)', 'Tidak didatangi (plan)', 'Tepat waktu (live)', 'Delay (live)', 'Lebih cepat (live)', 'Tidak didatangi (live)'], rows: day, widths: { 'Teknisi': 60 } },
+        { name: 'Per hari', cols: ['Tanggal', 'Cabang', 'Tipe', 'Team', 'WO di team', 'Selesai', 'Belum selesai', 'H+1', 'Cancelled', 'Rescheduled', 'Teknisi', 'Tersimpan terakhir', 'Tepat waktu', 'Delay', 'Lebih cepat', 'Tidak didatangi'], rows: day, widths: { 'Teknisi': 60 } },
         { name: 'Ketepatan', cols: ['Patokan', 'WO dinilai', 'Tepat waktu', '% tepat waktu', 'Delay', '% delay', 'Lebih cepat', '% lebih cepat', 'Tidak didatangi', '% tidak didatangi'], rows: rep },
         { name: 'Alasan terlambat', cols: ['Alasan', 'Jumlah WO', '% dari WO terlambat'], rows: why2, widths: { 'Alasan': 44 } },
-        { name: 'Per team', cols: ['Tanggal', 'Cabang', 'Tipe', 'Team', 'Teknisi', 'Hub', 'Area kerja', 'Jumlah WO', 'Selesai', 'Belum selesai', 'Tepat waktu (plan)', 'Delay (plan)', 'Lebih cepat (plan)', 'Tidak didatangi (plan)', 'Tepat waktu (live)', 'Delay (live)', 'Lebih cepat (live)', 'Tidak didatangi (live)'], rows: per, widths: { 'Teknisi': 34 } },
+        { name: 'Per team', cols: ['Tanggal', 'Cabang', 'Tipe', 'Team', 'Teknisi', 'Hub', 'Area kerja', 'Jumlah WO', 'Selesai', 'Belum selesai', 'Tepat waktu', 'Delay', 'Lebih cepat', 'Tidak didatangi'], rows: per, widths: { 'Teknisi': 34 } },
       ],
     };
   }
@@ -2538,7 +2538,8 @@ class Dispatch {
   histPunct(r) {
     const ci = r[9] != null ? +r[9] : null, gone = r[12] === 'cancel' || r[12] === 'resched';
     const one = base => { if (base == null) return null; const c = punctCls(ci, base); return { base, d: ci == null ? null : Math.round(ci - base), cls: c || (ci == null && r[10] == null && !gone ? 'miss' : null) }; };
-    return { plan: one(r[18] != null ? +r[18] : null), prom: r[19] != null ? { ...one(+r[19]), src: r[20] || '' } : null };
+    const b = r[19] != null ? +r[19] : r[18] != null ? +r[18] : null;
+    return { plan: null, prom: b != null ? { ...one(b), src: r[19] != null ? r[20] || '' : 'ETA plan' } : null };
   }
   histView(e, P, N, J) {
     const kind = this.dayKind(), d = this.ui.day, msg = (t, tone) => e('p', { key: 'm', style: { margin: '10px 0', font: "400 13px/1.6 'Inter',system-ui,sans-serif", color: tone || C.muted } }, t);
@@ -2571,11 +2572,11 @@ class Dispatch {
     return e('div', { key: 'hv', style: { display: 'flex', flexDirection: 'column', gap: 12 } },
       e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px 14px', alignItems: 'center' } },
         e('span', { style: { font: "600 13px 'Inter',system-ui,sans-serif", color: C.ink } }, sum.teams + ' team · ' + sum.wo + ' WO · ' + sum.done + ' selesai · ' + (sum.wo - sum.done) + ' belum selesai'),
-        (() => { const c = { plan: {}, prom: {} }; sn.teams.forEach(t => t.rows.forEach(r => { const x = this.histPunct(r); ['plan', 'prom'].forEach(b => { const y = x[b]; if (y && y.cls) c[b][y.cls] = (c[b][y.cls] || 0) + 1; }); }));
+        (() => { const c = { prom: {} }; sn.teams.forEach(t => t.rows.forEach(r => { const x = this.histPunct(r); ['prom'].forEach(b => { const y = x[b]; if (y && y.cls) c[b][y.cls] = (c[b][y.cls] || 0) + 1; }); }));
           const f = (b, lab) => { const tot = Object.keys(c[b]).reduce((a, k) => a + c[b][k], 0); return tot ? lab + ': ' + ['ontime', 'late', 'early', 'miss'].map(k => PUNCT[k][0] + ' ' + (c[b][k] || 0) + ' (' + pctOf(c[b][k] || 0, tot) + ')').join(' · ') : ''; };
           const w = {}; let nl = 0; sn.teams.forEach(t => t.rows.forEach(r => { if (r[21]) { w[r[21]] = (w[r[21]] || 0) + 1; nl++; } }));
           const wt = nl ? 'Alasan terlambat: ' + Object.keys(w).sort((a, b) => w[b] - w[a]).map(k => (LATE_WHY[k] || k) + ' ' + w[k] + ' (' + pctOf(w[k], nl) + ')').join(' · ') : '';
-          const t = [f('plan', 'Vs ETA plan'), f('prom', 'Vs ETA live')].filter(Boolean).join('  |  ');
+          const t = [f('prom', 'Vs ETA')].filter(Boolean).join('  |  ');
           return t ? e('span', { style: { display: 'flex', flexDirection: 'column', gap: 2, font: "600 12px 'Inter',system-ui,sans-serif", color: C.text } }, e('span', null, t), wt ? e('span', { style: { color: C.muted } }, wt) : null) : null; })(),
         e('span', { style: { font: SANS, color: C.muted } }, 'Tersimpan terakhir ' + (h.v.at ? new Date(h.v.at).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—')),
         this.histBtns(e, 'Download history ' + d, k => this.onExport(k, this.histExport([{ date: d, snap: sn, at: h.v.at }], d))),
@@ -2585,8 +2586,8 @@ class Dispatch {
           e('span', { style: { font: "700 13px 'Inter',system-ui,sans-serif", color: C.ink } }, t.n),
           e('span', { style: { font: "600 12.5px 'Inter',system-ui,sans-serif", color: t.t ? C.ink : C.muted } }, 'Teknisi: ' + (t.t || (/^Team \d+$/.test(t.n) ? 'belum diisi' : t.n))),
           e('span', { style: { font: SANS, color: C.muted } }, [t.a, t.h, t.rows.length + ' WO'].filter(Boolean).join(' · '))),
-        t.show.length ? this.histTable(e, ['WO', 'Dibuat', 'Pelanggan', 'Area', 'Job', 'ETA', 'Check-in', 'Check-out', 'Status', 'Ketepatan (plan / live)', 'GX One', 'Teknisi GX One', 'Catatan'], t.show.map(r => { const s = this.histState(r, true), px = this.histPunct(r), pc = y => y && y.cls ? e('span', { style: { color: PUNCT[y.cls][1], fontWeight: 600 } }, PUNCT[y.cls][0] + (y.d != null && y.cls !== 'ontime' ? ' ' + (y.d > 0 ? '+' : '') + y.d + 'm' : '')) : '—'; return [
-          r[0], created(r[17]) || '—', (r[2] || r[3] || '—') + ' · CID ' + r[1], r[4], r[5] + ' · ' + r[6], tm(r[7]), tm(r[9]), tm(r[10]), e('span', { style: { color: s[1], fontWeight: 600 } }, s[0]), e('span', null, pc(px.plan), ' / ', pc(px.prom)), r[13] || '—', r[14] || '—', [r[15] ? 'Terlewat dari ' + r[15] : '', r[16]].filter(Boolean).join('. ') || '—']; })) : null)),
+        t.show.length ? this.histTable(e, ['WO', 'Dibuat', 'Pelanggan', 'Area', 'Job', 'ETA', 'Check-in', 'Check-out', 'Status', 'Ketepatan', 'GX One', 'Teknisi GX One', 'Catatan'], t.show.map(r => { const s = this.histState(r, true), px = this.histPunct(r), pc = y => y && y.cls ? e('span', { style: { color: PUNCT[y.cls][1], fontWeight: 600 } }, PUNCT[y.cls][0] + (y.d != null && y.cls !== 'ontime' ? ' ' + (y.d > 0 ? '+' : '') + y.d + 'm' : '')) : '—'; return [
+          r[0], created(r[17]) || '—', (r[2] || r[3] || '—') + ' · CID ' + r[1], r[4], r[5] + ' · ' + r[6], tm(r[7]), tm(r[9]), tm(r[10]), e('span', { style: { color: s[1], fontWeight: 600 } }, s[0]), e('span', null, pc(px.prom)), r[13] || '—', r[14] || '—', [r[15] ? 'Terlewat dari ' + r[15] : '', r[16]].filter(Boolean).join('. ') || '—']; })) : null)),
       nx.length ? e('section', { key: 'nx', style: { border: '1px solid ' + C.warnLine, borderRadius: 4, background: C.white, padding: '8px 10px' } },
         e('div', { style: { font: "700 13px 'Inter',system-ui,sans-serif", color: C.warn, marginBottom: 4 } }, 'H+1 pada hari itu · ' + nx.length + ' WO'),
         this.histTable(e, ['WO', 'Pelanggan', 'Area', 'Job', 'Prioritas', 'Alasan'], nx.map(r => [r[0], (r[2] || r[3] || '—') + ' · CID ' + r[1], r[4], r[5], r[6], { pending: 'Pending', customer: 'permintaan pelanggan', manual: 'tanpa lokasi' }[r[7]] || 'tidak muat'])) ) : null);
@@ -2987,7 +2988,7 @@ class Dispatch {
         // ETA live: frozen once the WO before it in the route is checked out (the first WO of a route: at the shift start).
         if (E1[r.k] == null) {
           const q = idx > 0 ? t.rows[idx - 1] : null;
-          if (!q) { E1[r.k] = { m: Math.round(r.arr), s: 'shift' }; ch = true; }
+          if (!q) { E1[r.k] = { m: E0[r.k] != null ? +E0[r.k] : Math.round(r.arr), s: 'shift' }; ch = true; }
           else if (this.coOf(q.j) != null) { E1[r.k] = { m: Math.round(r.arr), s: 'co', after: q.j.wo }; ch = true; }
         }
       });
@@ -2999,12 +3000,13 @@ class Dispatch {
     const ci = this.ciOf(j), now = this.nowMin(), mt = this.st.meta[j.key] || {}, gone = mt.cx || mt.conf === 'cancel' || mt.conf === 'resched';
     const one = base => { if (base == null) return null; const c = punctCls(ci, base); return { base, d: ci == null ? null : Math.round(ci - base), cls: c || (live && !gone && now > base + PUNCT_TOL ? 'wait' : null) }; };
     const pr = P && P.e1 ? P.e1[j.key] : null, b0 = P && P.e0 ? P.e0[j.key] : null;
-    return { ci, plan: one(b0 == null ? null : +b0), prom: pr ? { ...one(pr.m), src: pr.s === 'co' ? 'Check-out ' + (pr.after || 'WO sebelumnya') : 'Awal shift' } : null };
+    // 2026-12-17: one ETA only (first WO of a route: the plan ETA at the shift start; next WO: at the check-out of the one before).
+    return { ci, plan: null, prom: pr ? { ...one(pr.m), src: pr.s === 'co' ? 'Check-out ' + (pr.after || 'WO sebelumnya') : 'Awal shift (ETA plan)' } : null };
   }
   punctText(x) {
     if (!x || (!x.plan && !x.prom)) return null;
     const part = (lab, y) => y && y.cls ? lab + ' ' + hm(y.base) + ': ' + PUNCT[y.cls][0] + (y.d != null ? ' (' + (y.d > 0 ? '+' : '') + y.d + ' mnt)' : '') : y ? lab + ' ' + hm(y.base) : '';
-    const t = [part('ETA plan', x.plan), part('ETA live', x.prom)].filter(Boolean).join(' · ');
+    const t = [part('ETA', x.prom)].filter(Boolean).join(' · ');
     const w = [x.plan && x.plan.cls, x.prom && x.prom.cls], tone = w.includes('late') || w.includes('wait') ? 'bad' : w.includes('ontime') || w.includes('early') ? 'good' : 'info';
     return t ? [tone, t] : null;
   }
@@ -3016,7 +3018,7 @@ class Dispatch {
   }
   punctLine(sm) {
     const f = y => y.n ? PUNCT.ontime[0] + ' ' + y.ontime + ' · ' + PUNCT.late[0] + ' ' + y.late + ' · ' + PUNCT.early[0] + ' ' + y.early + (y.wait ? ' · lewat ETA, belum tiba ' + y.wait : '') : 'belum ada';
-    return 'Vs ETA plan: ' + f(sm.plan) + '  |  Vs ETA live: ' + f(sm.prom);
+    return 'Vs ETA: ' + f(sm.prom);
   }
   /* ---------- punctuality report and delay reasons (2026-12-16) ----------
      A late WO (Delay, or still not arrived past ETA) gets a reason: the one a dispatcher picked (meta.lateWhy), otherwise
@@ -3063,7 +3065,7 @@ class Dispatch {
       ...['ontime', 'late', 'early', 'wait'].map(c => sm[b][c] || c !== 'wait' ? e('span', { key: c, style: { padding: '1px 8px', borderRadius: 3, border: '1px solid ' + C.line, background: C.white, font: "600 12px 'Inter',system-ui,sans-serif", color: PUNCT[c][1] } },
         PUNCT[c][0] + ' ' + sm[b][c] + (sm[b].n ? ' (' + pctOf(sm[b][c], sm[b].n) + ')' : '')) : null));
     const head = e('div', { key: 'h', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 18px' } },
-      e('span', { style: { font: "700 12.5px 'Inter',system-ui,sans-serif", color: C.ink } }, 'Ketepatan kedatangan hari ini'), chip('plan', 'vs ETA plan'), chip('prom', 'vs ETA live'),
+      e('span', { style: { font: "700 12.5px 'Inter',system-ui,sans-serif", color: C.ink } }, 'Ketepatan kedatangan hari ini'), chip('prom', 'vs ETA'),
       e('button', { type: 'button', onClick: () => { this.ui.punctOpen = !open; this.onChange(); }, style: { padding: '3px 10px', border: '1px solid ' + C.line, borderRadius: 999, background: C.white, color: C.ink, font: "600 12px 'Inter',system-ui,sans-serif", cursor: 'pointer' } },
         open ? 'Tutup laporan' : 'Laporan & alasan delay' + (R.late.length ? ' (' + R.late.length + ')' : '')),
       e('span', { style: { font: SANS, color: C.muted } }, 'Tepat waktu = check-in ±' + PUNCT_TOL + ' menit dari ETA. Persen dari WO yang sudah bisa dinilai.'));
@@ -3078,19 +3080,19 @@ class Dispatch {
     const sec = (t, x) => e('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } }, e('div', { style: { font: "700 12.5px 'Inter',system-ui,sans-serif", color: C.ink } }, t), x);
     const A = R.all, cell = (y, c) => y[c] + ' · ' + pctOf(y[c], y.n);
     const sum = tbl('s', ['Patokan', 'Dinilai', 'Tepat waktu', 'Delay', 'Lebih cepat', 'Belum tiba, lewat ETA'],
-      [['vs ETA plan', A.plan], ['vs ETA live', A.prom]].map(([l, y]) => [l, y.n, cell(y, 'ontime'), cell(y, 'late'), cell(y, 'early'), cell(y, 'wait')]));
+      [['vs ETA', A.prom]].map(([l, y]) => [l, y.n, cell(y, 'ontime'), cell(y, 'late'), cell(y, 'early'), cell(y, 'wait')]));
     const nl = R.late.length, why = Object.keys(R.why).sort((a, b) => R.why[b] - R.why[a]);
     const whyT = nl ? tbl('w', ['Alasan', 'WO', '% dari WO terlambat'], why.map(k => [LATE_WHY[k] || k, R.why[k], pctOf(R.why[k], nl)])) : e('span', { style: { font: SANS, color: C.muted } }, 'Belum ada WO yang terlambat.');
-    const teamT = tbl('t', ['Team', 'Dinilai (plan)', 'Tepat waktu', 'Delay', 'Lebih cepat', 'Dinilai (live)', 'Tepat waktu', 'Delay'], R.teams.map(t => [t.name, t.plan.n, cell(t.plan, 'ontime'), cell(t.plan, 'late'), cell(t.plan, 'early'), t.prom.n, cell(t.prom, 'ontime'), cell(t.prom, 'late')]));
+    const teamT = tbl('t', ['Team', 'Dinilai', 'Tepat waktu', 'Delay', 'Lebih cepat', 'Belum tiba, lewat ETA'], R.teams.map(t => [t.name, t.prom.n, cell(t.prom, 'ontime'), cell(t.prom, 'late'), cell(t.prom, 'early'), cell(t.prom, 'wait')]));
     const sel = x => this.readOnly ? (LATE_WHY[x.w.r] || x.w.r) + (x.w.auto ? ' (otomatis)' : '') + (x.w.note ? ' · ' + x.w.note : '')
       : e('span', { style: { display: 'inline-flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' } },
         e('select', { value: x.w.auto ? '' : x.w.r, onChange: ev => this.setLateWhy(x.j, ev.target.value, x.w.note), style: { font: "500 12px 'Inter',system-ui,sans-serif", padding: '2px 4px', border: '1px solid ' + C.line, borderRadius: 3, background: C.white, color: C.ink } },
           e('option', { value: '' }, 'Otomatis: ' + (LATE_WHY[this.lateAutoOf(x)] || '')), ...Object.keys(LATE_WHY).map(k => e('option', { key: k, value: k }, LATE_WHY[k]))),
         !x.w.auto ? e('input', { defaultValue: x.w.note, placeholder: 'Catatan (opsional)', maxLength: 160, onBlur: ev => { if (ev.target.value !== x.w.note) this.setLateWhy(x.j, x.w.r, ev.target.value); },
           style: { font: "500 12px 'Inter',system-ui,sans-serif", padding: '2px 6px', border: '1px solid ' + C.line, borderRadius: 3, minWidth: 160 } }) : null);
-    const lateT = nl ? tbl('l', ['WO', 'Team', 'ETA plan', 'ETA live', 'Check-in', 'Hasil', 'Alasan'], R.late.map(x => {
+    const lateT = nl ? tbl('l', ['WO', 'Team', 'ETA', 'Dikunci saat', 'Check-in', 'Hasil', 'Alasan'], R.late.map(x => {
       const f = y => y ? hm(y.base) + (y.d != null ? ' (' + (y.d > 0 ? '+' : '') + y.d + 'm)' : '') : '—', c = [x.x.plan, x.x.prom].find(y => y && (y.cls === 'late' || y.cls === 'wait'));
-      return [x.j.wo + ' · ' + (x.j.uid || x.j.cid), this.tn(x.n), f(x.x.plan), f(x.x.prom), x.x.ci != null ? hm(x.x.ci) : '—', c ? e('span', { style: { color: PUNCT[c.cls][1], fontWeight: 600 } }, PUNCT[c.cls][0]) : '', sel(x)]; })) : null;
+      return [x.j.wo + ' · ' + (x.j.uid || x.j.cid), this.tn(x.n), f(x.x.prom), x.x.prom ? x.x.prom.src || '' : '', x.x.ci != null ? hm(x.x.ci) : '—', c ? e('span', { style: { color: PUNCT[c.cls][1], fontWeight: 600 } }, PUNCT[c.cls][0]) : '', sel(x)]; })) : null;
     return e('div', { key: 'pp', style: { display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 6, borderTop: '1px solid ' + C.line } },
       sec('Ringkasan', sum), sec('Alasan keterlambatan (' + nl + ' WO)', whyT), R.teams.length ? sec('Per team', teamT) : null,
       lateT ? sec('WO yang terlambat', lateT) : null,
@@ -4361,8 +4363,7 @@ class Dispatch {
       { label: 'Waiting', value: fmtN(rows.length - done - onSite - onWay), sub: (late ? late + ' past their ETA · ' : '') + P.next.length + ' deferred to H+1' },
     ];
     const PS = this.punctSum(P, rows.map(x => x.j));
-    kpis.push({ label: 'Tepat waktu (vs ETA plan)', value: PS.plan.n ? fmtN(PS.plan.ontime) + ' / ' + fmtN(PS.plan.ontime + PS.plan.late + PS.plan.early) : '—', sub: 'Delay ' + PS.plan.late + ' · lebih cepat ' + PS.plan.early + (PS.plan.wait ? ' · lewat ETA ' + PS.plan.wait : '') });
-    kpis.push({ label: 'Tepat waktu (vs ETA live)', value: PS.prom.n ? fmtN(PS.prom.ontime) + ' / ' + fmtN(PS.prom.ontime + PS.prom.late + PS.prom.early) : '—', sub: 'Delay ' + PS.prom.late + ' · lebih cepat ' + PS.prom.early + (PS.prom.wait ? ' · lewat ETA ' + PS.prom.wait : '') });
+    kpis.push({ label: 'Tepat waktu (vs ETA)', value: PS.prom.n ? fmtN(PS.prom.ontime) + ' / ' + fmtN(PS.prom.ontime + PS.prom.late + PS.prom.early) : '—', sub: 'Delay ' + PS.prom.late + ' · lebih cepat ' + PS.prom.early + (PS.prom.wait ? ' · lewat ETA ' + PS.prom.wait : '') });
     // Filters and sort
     let list = rows.filter(x => (pr.team === 'all' || String(x.i) === String(pr.team)) && (pr.area === 'all' || areaOf(x) === pr.area)
       && (pr.status === 'all' || (pr.status === 'active' ? x.st.rank <= 1 : pr.status === 'onsite' ? x.st.rank === 0 : pr.status === 'onway' ? x.st.rank === 1 : pr.status === 'waiting' ? x.st.rank === 2 : pr.status === 'notdone' ? x.st.rank < 3 : x.st.rank === 3)));
@@ -4428,8 +4429,8 @@ class Dispatch {
         e('td', { style: td },
           e('div', { style: { font: "600 17px 'JetBrains Mono',ui-monospace,monospace", color: done ? C.muted : C.ink } }, hm(r.arr), isNext ? e('span', { style: { marginLeft: 8, padding: '1px 6px', borderRadius: 2, background: C.acc, color: C.onAcc, font: "700 10px 'JetBrains Mono',ui-monospace,monospace", verticalAlign: 'middle' } }, 'NEXT') : null),
           e('div', { style: { font: "500 10.5px 'JetBrains Mono',ui-monospace,monospace", color: C.muted } }, (this.ciOf(j) != null ? 'arrived · ' : 'ETA · ') + this.fmtDay(P.date, true)),
-          (() => { const pu = this.punct(P, j, true), b = (lab, y) => y && y.cls ? e('span', { key: lab, title: lab + ' ' + hm(y.base) + (y.d != null ? ', selisih ' + (y.d > 0 ? '+' : '') + y.d + ' menit' : ''), style: { padding: '0 5px', borderRadius: 2, background: PUNCT[y.cls][1], color: '#FFFFFF', font: "700 9.5px 'JetBrains Mono',ui-monospace,monospace", whiteSpace: 'nowrap' } }, (lab === 'Plan' ? 'P ' : 'L ') + PUNCT[y.cls][0] + (y.d != null && y.cls !== 'ontime' ? ' ' + (y.d > 0 ? '+' : '') + y.d + 'm' : '')) : null;
-            const L = [b('Plan', pu.plan), b('Live', pu.prom)].filter(Boolean); return L.length ? e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 3 } }, ...L) : null; })()),
+          (() => { const pu = this.punct(P, j, true), b = (lab, y) => y && y.cls ? e('span', { key: lab, title: lab + ' ' + hm(y.base) + (y.d != null ? ', selisih ' + (y.d > 0 ? '+' : '') + y.d + ' menit' : ''), style: { padding: '0 5px', borderRadius: 2, background: PUNCT[y.cls][1], color: '#FFFFFF', font: "700 9.5px 'JetBrains Mono',ui-monospace,monospace", whiteSpace: 'nowrap' } }, '' + PUNCT[y.cls][0] + (y.d != null && y.cls !== 'ontime' ? ' ' + (y.d > 0 ? '+' : '') + y.d + 'm' : '')) : null;
+            const L = [b('ETA', pu.prom)].filter(Boolean); return L.length ? e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 3 } }, ...L) : null; })()),
         e('td', { style: td },
           e('div', { style: { display: 'flex', alignItems: 'center', gap: 7, font: "600 12px 'JetBrains Mono',ui-monospace,monospace", letterSpacing: '0.04em', textTransform: 'uppercase', color: toneC[x.st.tone] || C.text } },
             e('span', { style: { width: 8, height: 8, borderRadius: '50%', flex: 'none', background: dot[x.st.tone] || C.line } }), x.st.label),
@@ -4452,12 +4453,12 @@ class Dispatch {
       head, ctrl,
       e('div', { key: 'pu', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 16px', padding: '8px 12px', background: C.white, borderLeft: '1px solid ' + C.line, borderRight: '1px solid ' + C.line, borderTop: '1px solid ' + C.soft } },
         e('span', { style: { font: "700 12px 'Inter',system-ui,sans-serif", color: C.ink } }, 'Ketepatan kedatangan'),
-        ...[['plan', 'vs ETA plan'], ['prom', 'vs ETA live']].map(([b, lab]) => e('span', { key: b, style: { display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 } },
+        ...[['prom', 'vs ETA']].map(([b, lab]) => e('span', { key: b, style: { display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 } },
           e('span', { style: { font: "600 10.5px 'JetBrains Mono',ui-monospace,monospace", letterSpacing: '0.08em', textTransform: 'uppercase', color: C.muted } }, lab),
           ...['ontime', 'late', 'early', 'wait'].map(c => PS[b][c] || c !== 'wait' ? e('span', { key: c, style: { padding: '2px 9px', borderRadius: 3, background: PUNCT[c][1], color: '#FFFFFF', font: "700 13px 'Inter',system-ui,sans-serif" } }, PUNCT[c][0] + ' ' + PS[b][c] + (PS[b].n ? ' · ' + pctOf(PS[b][c], PS[b].n) : '')) : null)))),
       table, foot,
       e('div', { key: 'nt', style: { marginTop: 8, font: "500 11px 'Inter',system-ui,sans-serif", color: C.muted } },
-        'Read only: follows the shared ' + this.type + ' plan of the dispatchers within about 10 seconds. ETA = planned arrival on the current route (arrival time once checked in). P = ketepatan vs ETA plan (dikunci saat shift mulai), L = vs ETA live (dikunci saat WO sebelumnya check-out); tepat waktu = check-in ±' + PUNCT_TOL + ' menit. Sort, filters, page time and rows are kept on this screen only.'));
+        'Read only: follows the shared ' + this.type + ' plan of the dispatchers within about 10 seconds. ETA = planned arrival on the current route (arrival time once checked in). Ketepatan = check-in vs ETA yang dikunci (WO pertama: ETA plan saat shift mulai, berikutnya: saat WO sebelumnya check-out); tepat waktu = check-in ±' + PUNCT_TOL + ' menit. Sort, filters, page time and rows are kept on this screen only.'));
     if (!this._fsHook && typeof document !== 'undefined') { this._fsHook = true; document.addEventListener('fullscreenchange', () => this.onChange()); window.addEventListener('resize', () => { if (this.arrOn) this.onChange(); }); }
     return { kpis: fs ? [] : kpis, cards: [host.card(this.type + ' arrivals board', { span: 12, meta: fmtN(rows.length) + ' WO today · ' + done + ' done', body: wrap })] };
   }
@@ -4504,12 +4505,12 @@ class Dispatch {
     const woCols = ['Tanggal', 'Cabang', 'Tipe', 'Team', 'Teknisi GX One', 'Urutan', 'Nomor WO', 'CID', 'User ID', 'Pelanggan', 'Area', 'Pekerjaan', 'Kategori',
       'Prioritas', 'Skor', 'Status WO (GX One)', 'Status pelanggan', 'Status teknisi', 'ETA', 'Perkiraan selesai', 'Check-in', 'Check-out', 'Lama di lokasi (menit)',
       'Durasi rencana (menit)', 'Perjalanan (menit)', 'Jarak (km)', 'Alasan H+1', 'Catatan', 'Tiba (GX One)', 'Jarak teknisi ke titik WO saat tiba (m)', 'Latitude', 'Longitude', 'Plus Code', 'Google Maps',
-      'Dibuat di GX One', 'ETA plan (dikunci)', 'Selisih vs ETA plan (menit)', 'Ketepatan vs ETA plan', 'ETA live (dikunci)', 'ETA live dikunci saat', 'Selisih vs ETA live (menit)', 'Ketepatan vs ETA live',
+      'Dibuat di GX One', 'ETA (dikunci)', 'ETA dikunci saat', 'Selisih vs ETA (menit)', 'Ketepatan kedatangan',
       'Alasan terlambat', 'Catatan alasan', 'Alasan dari'];
     const RP = today && !P.day ? this.punctReport(P, T) : null, LW = new Map(RP ? RP.late.map(z => [z.j.key, z.w]) : []);
     const lwOf = j => { const w = LW.get(j.key); return w ? [LATE_WHY[w.r] || w.r, w.note || '', w.auto ? 'Otomatis' : 'Dispatcher'] : ['', '', '']; };
-    const pxOf = j => { if (!today || P.day) return [created(j.t), '', '', '', '', '', '', '']; const x = this.punct(P, j, true), f = y => y ? [tm(y.base), y.d == null ? '' : y.d, y.cls ? PUNCT[y.cls][0] : ''] : ['', '', ''], a = f(x.plan), b = f(x.prom);
-      return [created(j.t), a[0], a[1], a[2], b[0], x.prom ? x.prom.src || '' : '', b[1], b[2]]; };
+    const pxOf = j => { if (!today || P.day) return [created(j.t), '', '', '', '']; const x = this.punct(P, j, true), f = y => y ? [tm(y.base), y.d == null ? '' : y.d, y.cls ? PUNCT[y.cls][0] : ''] : ['', '', ''], a = f(x.plan), b = f(x.prom);
+      return [created(j.t), b[0], x.prom ? x.prom.src || '' : '', b[1], b[2]]; };
     const arr = this._arr || {}, arrOf = j => arr[String(j.wo).toUpperCase()] || null;
     const rowOf = (j, team, tech, pos, r) => {
       const mt = this.st.meta[j.key] || {}, ci = today ? this.ciOf(j) : (mt.ci != null && mt.ciDay === date ? +mt.ci : null), co = today ? this.coOf(j) : (mt.co != null && mt.coDay === date ? +mt.co : null);
@@ -4549,7 +4550,7 @@ class Dispatch {
         { name: 'Work orders', cols: woCols, rows: wo, widths: { 'Pelanggan': 26, 'Nomor WO': 22, 'Teknisi GX One': 30, 'Plus Code': 14, 'Google Maps': 44, 'Catatan': 30, 'Area': 22 } },
         { name: 'Per team', cols: ['Tanggal', 'Cabang', 'Tipe', 'Team', 'Teknisi GX One', 'Jumlah WO', 'Sudah check-in', 'Sudah check-out', 'Belum selesai', 'Jam kerja (menit)', 'Perjalanan (menit)', 'Jarak (km)', 'Shift mulai', 'Shift selesai', 'Perkiraan selesai', 'Tracker', 'Status tracker'], rows: sum, widths: { 'Teknisi GX One': 30, 'Tracker': 24 } },
         ...(RP ? [{ name: 'Ketepatan', cols: ['Patokan', 'WO dinilai', 'Tepat waktu', '% tepat waktu', 'Delay', '% delay', 'Lebih cepat', '% lebih cepat', 'Belum tiba, lewat ETA', '% belum tiba'],
-          rows: [['vs ETA plan', RP.all.plan], ['vs ETA live', RP.all.prom]].map(([l, y]) => [l, y.n, y.ontime, pctOf(y.ontime, y.n), y.late, pctOf(y.late, y.n), y.early, pctOf(y.early, y.n), y.wait, pctOf(y.wait, y.n)])
+          rows: [['vs ETA', RP.all.prom]].map(([l, y]) => [l, y.n, y.ontime, pctOf(y.ontime, y.n), y.late, pctOf(y.late, y.n), y.early, pctOf(y.early, y.n), y.wait, pctOf(y.wait, y.n)])
             .concat([[], ['Alasan terlambat', 'Jumlah WO', '% dari WO terlambat']], Object.keys(RP.why).sort((a, b) => RP.why[b] - RP.why[a]).map(k => [LATE_WHY[k] || k, RP.why[k], pctOf(RP.why[k], RP.late.length)])), widths: { 'Patokan': 40 } }] : []),
         { name: 'Cek koordinat', cols: ['Nomor WO', 'CID', 'User ID', 'Pelanggan', 'Team', 'Tiba (GX One)', 'Jarak teknisi ke titik WO (m)', 'Penilaian', 'Latitude', 'Longitude', 'Google Maps'], rows: chk, widths: { 'Pelanggan': 26, 'Nomor WO': 22, 'Penilaian': 30, 'Google Maps': 44 } },
         { name: 'Alarm teknisi', cols: ['Tanggal', 'Cabang', 'Team', 'Jenis alarm', 'Mulai', 'WO', 'Teknisi', 'Ditangani', 'Oleh', 'Yang menelepon', 'Alasan', 'Catatan', 'Selesai sendiri', 'Sebab selesai'], rows: alarms, widths: { 'Catatan': 30, 'Alasan': 24 } },
