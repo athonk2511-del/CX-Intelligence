@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-17 c (IDS: setup team per hari)
+
+### Changed
+
+- Setiap plan harian sekarang menyimpan setup team-nya sendiri (`P.su`): jumlah team, hub tiap team, shift tiap team, dan jam kerja default. Mengubah setup saat board menampilkan H+1 hanya mengubah plan H+1. Plan hari ini dan history hari-hari sebelumnya tidak ikut berubah.
+- Plan H+1 baru menyalin setup plan hari ini. Plan hari ini yang sudah berjalan sebelum versi ini mendapat salinan setup yang sedang berlaku sekali saja, saat pertama kali dibuka.
+- Setup di Settings tetap dipakai sebagai nilai awal untuk plan yang dibuat dari nol, yaitu kalau belum ada plan sebelumnya yang bisa disalin.
+- Menu Teams & crew dan Settings menampilkan dan menyimpan setup hari yang sedang dibuka di board (hari ini atau H+1).
+- Untuk H+1, jumlah team boleh dikurangi walaupun team yang dihapus masih punya WO. WO-nya pindah ke daftar H+1 sampai tawaran Re-plan dijalankan. Untuk hari ini, aturan lama tetap: team yang masih punya WO tidak bisa dihapus.
+- gxdispatch.js, import `?v=2026-12-17c`. APP_V `2026-12-17c`.
+
+## 2026-12-17 b (IDS: Re-plan lewat menu dan tawaran setelah setup team H+1)
+
+### Changed
+
+- Tombol Re-plan dihapus dari baris kontrol board. Re-plan sekarang hanya ada di bagian bawah menu Settings (admin) dan menu Teams & crew (dispatcher, kalau admin mengizinkan perubahan setup). Fungsinya tetap sama: klik sekali lalu konfirmasi dengan klik kedua.
+- Saat jumlah team, hub, atau shift team (termasuk jam kerja default) disimpan, plan H+1 diberi tanda tawaran. Di board muncul baris "Re-plan?" yang berisi daftar perubahannya, dengan dua tombol: "Ya, Re-plan …" dan "Tidak, pertahankan susunan". Kalau baris itu muncul di board hari ini, tombolnya "Buka plan …" dan mengarah ke H+1. Plan tidak berubah sebelum ada yang memilih Ya. Tawaran ini tersimpan di plan bersama, jadi terlihat di semua layar dispatcher.
+- Algoritma lain tidak diubah, begitu juga drag and drop, penambahan WO baru ke team yang masih punya jam, dan Rebalance.
+- gxdispatch.js, import `?v=2026-12-17b`. APP_V `2026-12-17b`.
+
 ## 2026-12-17 (IDS: plan besok stabil, semua WO open per CID)
 
 ### Fixed

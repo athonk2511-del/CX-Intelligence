@@ -1,7 +1,25 @@
 {
-  "version": "2026-12-17a",
+  "version": "2026-12-17c",
   "note": "Daftar update untuk notifikasi di dashboard. Setiap rilis: tambahkan satu entri di paling atas 'updates', ubah 'version', dan ubah APP_V di index.html ke nilai yang sama.",
   "updates": [
+    {
+      "v": "2026-12-17c",
+      "date": "17 Des 2026",
+      "title": "IDS: setup team per hari",
+      "items": [
+        "Jumlah team, hub, dan shift sekarang tersimpan per hari. Mengubah setup H+1 tidak mengubah hari ini atau hari-hari sebelumnya.",
+        "Plan H+1 awalnya menyalin setup hari ini. Setelah itu bisa diubah sendiri, lalu IDS menawarkan Re-plan."
+      ]
+    },
+    {
+      "v": "2026-12-17b",
+      "date": "17 Des 2026",
+      "title": "IDS: tombol Re-plan dipindah ke menu, tawaran Re-plan setelah setup team H+1",
+      "items": [
+        "Tombol Re-plan tidak lagi tampil di board. Letaknya sekarang di bagian bawah menu Settings / Teams & crew.",
+        "Setelah jumlah team, hub, atau shift disimpan, IDS menawarkan Re-plan untuk plan H+1. Plan tidak berubah sebelum dispatcher memilih Ya."
+      ]
+    },
     {
       "v": "2026-12-17a",
       "date": "17 Des 2026",

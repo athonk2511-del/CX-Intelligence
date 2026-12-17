@@ -1224,23 +1224,40 @@ class Dispatch {
   }
   base(m, bi, J) { return this.bases(m, bi, J)[0]; }
   // Per-team setup: start base, shift start and the technician app ID that sends break / problem events.
-  crew(i) { const c = (this.st.cfg.crew || [])[i] || {}, P = this.own(); if (!P) return c; const t = P.tx[i] || {}; return { ...c, gx: t.gx || '', gxd: t.gxd || '', gxn: t.gxn || '' }; }
+  crew(i) {
+    const c0 = (this.st.cfg.crew || [])[i] || {}, P = this.own(); if (!P) return c0;
+    const t = P.tx[i] || {}, s = P.su && Array.isArray(P.su.crew) ? P.su.crew[i] || {} : null;
+    const c = s ? { ...c0, base: s.base != null ? s.base : '', start: s.start != null ? s.start : '', end: s.end != null ? s.end : '' } : c0;
+    return { ...c, gx: t.gx || '', gxd: t.gxd || '', gxn: t.gxn || '' };
+  }
+  /* Team setup per plan (2026-12-17): each day's plan keeps its own number of teams, hubs and shifts (P.su), so a
+     change for H+1 never alters today or an earlier day. The settings stay the default for a plan that has none yet. */
+  suOf(P) { return P && P.su ? P.su : null; }
+  nTeams(P) { const s = this.suOf(P === undefined ? this.own() : P); return Math.max(1, Math.round(+(s && s.teams != null ? s.teams : this.st.cfg.teams) || 1)); }
+  dStart() { const s = this.suOf(this.own()); return s && isFinite(s.start) ? +s.start : this.st.cfg.start; }
+  dEnd() { const s = this.suOf(this.own()); return s && isFinite(s.end) ? +s.end : this.st.cfg.end; }
+  suSnap(n, from) {
+    const cfg = this.st.cfg, src = from && from.su;
+    if (src) return JSON.parse(JSON.stringify(src));
+    const k = Math.max(1, Math.round(+(n != null ? n : cfg.teams) || 1)), cr = cfg.crew || [], v = x => x == null ? '' : x;
+    return { teams: k, start: cfg.start, end: cfg.end, crew: Array.from({ length: k }, (_, i) => ({ base: v((cr[i] || {}).base), start: v((cr[i] || {}).start), end: v((cr[i] || {}).end) })) };
+  }
   // Departure hub of a team: the hub assigned in Crew settings (or on the board), else the first hub = default
   // (GlobalXtreme HQ Kerobokan for Bali). The team departs from and returns to this hub every day.
   hubOf(i) { const BS = this._BS || [], b = this.crew(i).base; return b != null && b !== '' && +b >= 0 && BS[+b] ? +b : 0; }
   tbase(P, i) { const BS = this._BS || []; return BS[this.hubOf(i)] || BS[0]; }
   // Hubs in use by the available teams: used to estimate how many teams a cell needs.
-  usedHubs() { const BS = this._BS || [], n = Math.max(1, Math.round(+this.st.cfg.teams || 1)), set = new Set(); for (let i = 0; i < n; i++) set.add(this.hubOf(i)); return [...set].map(k => BS[k]).filter(Boolean); }
+  usedHubs() { const BS = this._BS || [], n = this.nTeams(), set = new Set(); for (let i = 0; i < n; i++) set.add(this.hubOf(i)); return [...set].map(k => BS[k]).filter(Boolean); }
   nearUsedHub(j, B) { let best = null, bt = Infinity; this.usedHubs().forEach(h => { const t = this.travel(h, j); if (t < bt) { bt = t; best = h; } }); return best || B; }
-  tstart(i) { const c = this.crew(i); return isFinite(c.start) && c.start !== '' ? +c.start : this.st.cfg.start; }
+  tstart(i) { const c = this.crew(i); return isFinite(c.start) && c.start !== '' ? +c.start : this.dStart(); }
   // Shift end of a team: its own end time, else its start plus the default shift length.
   tend(i) {
-    const c = this.crew(i), cfg = this.st.cfg, st = this.tstart(i);
-    const e = isFinite(c.end) && c.end !== '' && c.end !== null ? +c.end : st + (cfg.end - cfg.start);
-    return e > st ? e : st + (cfg.end - cfg.start);
+    const c = this.crew(i), st = this.tstart(i), len = this.dEnd() - this.dStart();
+    const e = isFinite(c.end) && c.end !== '' && c.end !== null ? +c.end : st + len;
+    return e > st ? e : st + len;
   }
   // Latest time a job may start for a team: lastBefore minutes before its shift end. The job may finish after the shift.
-  tlast(i) { return (i != null ? this.tend(i) : this.st.cfg.end) - Math.max(0, +this.st.cfg.lastBefore || 0); }
+  tlast(i) { return (i != null ? this.tend(i) : this.dEnd()) - Math.max(0, +this.st.cfg.lastBefore || 0); }
   // One-time switch to the 2026-11-14 rules agreed with the dispatch team, done by the first admin screen that opens IDS
   // after the shared plan is loaded: max age at least 14 days, Blocked accounts = Intracity only, In Progress orders on.
   migrateRules() {
@@ -1921,6 +1938,7 @@ class Dispatch {
       P.nm = (this.st.cfg.names || []).slice(); P.tx = (this.st.cfg.crew || []).map(x => x && (x.gx || x.gxn) ? { gx: x.gx || '', gxd: x.gxd || '', gxn: x.gxn || '' } : null);
       this.save();
     }
+    if (!P.su && P.date >= day && !P.day) { P.su = this.suSnap(Math.max(P.teams.length, Math.round(+this.st.cfg.teams || 1))); this.save(); }
     this._ctx.P = P;
     if (!Array.isArray(P.tb)) P.tb = P.teams.map(() => 0);
     if (!Array.isArray(P.role)) P.role = P.teams.map((t, i) => P.home[i] ? 'anchor' : null);
@@ -2179,7 +2197,7 @@ class Dispatch {
     const P = this.st.plans[name] = { date: day, teams: [], home: [], next: [], why: {}, manual: {}, prov: this.st.cfg.roadOn && this.road.busy(), reb: !ahead && this.nowMin() >= this.st.cfg.rebAt ? day : null };
     if (this.isLive()) { P.nm = []; P.tx = []; this._ctx.P = P; }
     this.autoPlan(P, JJ, B, false);
-    P.dataAt = this.dataAt || 0; P.doneK = doneK; P.hold = hold || {}; P.gone = gone; P.goneV = 2; P.addedV = 1; P.born = now; P.touched = false; P.v = MOD_V;
+    if (!P.su) P.su = this.suSnap(); P.dataAt = this.dataAt || 0; P.doneK = doneK; P.hold = hold || {}; P.gone = gone; P.goneV = 2; P.addedV = 1; P.born = now; P.touched = false; P.v = MOD_V;
     this.note(this.type + ' plan for ' + name + ' on ' + this.fmtDay(day) + ' created: ' + P.teams.reduce((a, t) => a + t.length, 0) + ' jobs scheduled, ' + P.next.length + ' deferred' + (P.prov ? ' (provisional until road times load).' : '.'));
     this.save();
     return P;
@@ -2227,10 +2245,11 @@ class Dispatch {
       dirty = true;
     };
     if (!N) {
-      N = this.st.plans[key] = { day, date: day, teams: [], home: [], tb: [], role: [], next: [], why: {}, manual: {}, over: {}, nm: [], tx: [], gxT: {}, gxL: {}, ev: {}, hold: {}, doneK: {}, gone: {}, goneV: 2, addedV: 1, born: Date.now(), v: MOD_V };
+      N = this.st.plans[key] = { day, date: day, teams: [], home: [], tb: [], role: [], next: [], why: {}, manual: {}, over: {}, nm: [], tx: [], gxT: {}, gxL: {}, ev: {}, hold: {}, doneK: {}, gone: {}, goneV: 2, addedV: 1, born: Date.now(), v: MOD_V, su: this.suSnap(null, P) };
       build(true);
     } else {
-      const nT = Math.max(1, Math.round(this.st.cfg.teams)), n0 = N.teams.length;
+      if (!N.su) { N.su = this.suSnap(null, P); dirty = true; }
+      const nT = this.nTeams(N), n0 = N.teams.length;
       if (n0 > nT) { N.teams.slice(nT).flat().forEach(k => { N.next.push(k); N.why[k] = 'internal'; }); ['teams', 'home', 'tb', 'role'].forEach(f => { N[f] = (N[f] || []).slice(0, nT); }); dirty = true; }
       this.syncTeams(N); if (N.teams.length !== n0) dirty = true;
       const seen = new Set(), keep = k => { if (!want.has(k) || seen.has(k)) return false; seen.add(k); return true; };
@@ -2677,7 +2696,7 @@ class Dispatch {
   // 4. Floaters (the reserve plus teams without a busy cell) take what is left anywhere, highest score first.
   // 5. Routes are put in order (tidy); a job that no longer fits the working day goes to H+1 with aging.
   autoPlan(P, J, B, keepLocked) {
-    const cfg = this.st.cfg, nT = Math.max(1, Math.round(cfg.teams));
+    const cfg = this.st.cfg, nT = this.nTeams(P);
     if (this.isLive() && P.doneK && Object.keys(P.doneK).length) J = { ...J, list: J.list.filter(j => !P.doneK[j.key]) };   // held back: never planned again by itself
     const old = P.teams || [], oldHome = P.home || [], oldWhy = P.why || {}, oldTb = P.tb || [], oldRole = P.role || [];
     P.teams = Array.from({ length: nT }, () => []); P.home = Array(nT).fill(null); P.tb = Array(nT).fill(0); P.role = Array(nT).fill(null);
@@ -3520,7 +3539,7 @@ class Dispatch {
     if (!this.ui.armed) { this.ui.armed = true; clearTimeout(this._arm); this._arm = setTimeout(() => { this.ui.armed = false; this.onChange(); }, 6000); this.onChange(); return; }
     clearTimeout(this._arm); this.ui.armed = false;
     const { P, B } = this._ctx;
-    this.autoPlan(P, this._J, B, true);
+    this.autoPlan(P, this._J, B, true); delete P.offer;
     this.changed('Plan re-run automatically. Locked jobs and customer reschedules were kept.');
   }
   nudge(P, key, colId, d) {
@@ -3735,9 +3754,9 @@ class Dispatch {
     const kpis = [
       { label: 'Open ' + this.type + ' jobs', value: fmtN(J.list.length), sub: (m.branches[bi] || '') + ' · last ' + cfg.maxAge + ' days' },
       { label: 'Grid cells with work', value: fmtN(G.length), sub: hot + ' red or dark red (8+ WO)' },
-      { label: 'Teams needed', value: fmtN(needAll), sub: CX.list.length + ' busy cells (>' + cfg.gridMin + ' WO) + ' + flNeed + ' floater · ' + cfg.teams + ' available' + (needAll > cfg.teams ? ' · short by ' + (needAll - cfg.teams) : '') },
+      { label: 'Teams needed', value: fmtN(needAll), sub: CX.list.length + ' busy cells (>' + cfg.gridMin + ' WO) + ' + flNeed + ' floater · ' + this.nTeams(P) + ' available' + (needAll > this.nTeams(P) ? ' · short by ' + (needAll - this.nTeams(P)) : '') },
       { label: 'Near SLA breach', value: fmtN(soonN), sub: cfg.nearH + ' h or less left · ' + fmtN(brN) + ' already breached' },
-      { label: this.future(P) ? 'Scheduled ' + this.fmtDay(P.date, true) : 'Scheduled today', value: fmtN(sched), sub: used.length + ' of ' + cfg.teams + ' teams used' + (breaches ? ' · ' + breaches + ' hour breaches' : '') },
+      { label: this.future(P) ? 'Scheduled ' + this.fmtDay(P.date, true) : 'Scheduled today', value: fmtN(sched), sub: used.length + ' of ' + this.nTeams(P) + ' teams used' + (breaches ? ' · ' + breaches + ' hour breaches' : '') },
       { label: 'Deferred to H+1', value: fmtN(P.next.length), sub: nInt + ' internal (aging) · ' + nCus + ' customer' },
       { label: 'Drive times', value: !cfg.roadOn ? 'Estimate' : busy ? '…' : roadPct + '%', sub: !cfg.roadOn ? 'road routing off' : busy ? 'loading from road router' : 'of drives on real roads' },
     ];
@@ -3753,7 +3772,6 @@ class Dispatch {
         this.future(P) ? pill(P.day ? 'Plan besok · otomatis per area' : 'Prepared ahead · kept as it is until Re-plan', 'acc', 'pf') : null,
         e('span', { key: 'pb', style: { font: SANS, color: C.muted } }, BS.length > 1 ? 'from ' + BS.length + ' bases' : 'from ' + B.name + (B.guess ? ' (approx.)' : '')),
         this.readOnly ? e('span', { key: 'ro', style: { padding: '2px 8px', borderRadius: 3, background: C.soft, color: C.ink, font: "600 11px 'Inter',system-ui,sans-serif" } }, this.teamEdit ? 'View only · team names' : 'View only') : null,
-        this.readOnly || (kind !== 'today' && kind !== 'next') ? null : btn('rp', armed ? 'Click again: rebuild the whole schedule (teams and order change)' : 'Re-plan (rebuild schedule)', () => this.replan(), true, armed ? { background: C.bad, borderColor: C.bad } : null),
         !this.isLive() && !this.readOnly && P.date === this.today() && this.nowMin() >= Math.max(...P.teams.map((t, i) => this.tend(i)), cfg.end) - 30
           ? e('span', { key: 'eve', style: { padding: '2px 8px', border: '1px solid ' + C.warnLine, borderRadius: 3, background: C.warnBg, color: C.warn, font: SANS } }, 'Planning tomorrow? Press Prepare plan first: this board is today\u2019s plan.') : null,
         !this.isLive() && !this.readOnly && P.date === this.today() ? (() => {
@@ -3771,6 +3789,7 @@ class Dispatch {
         btn('inf', this.ui.info ? 'Sembunyikan info ▴' : 'Info & legenda ▾', () => { this.ui.info = !this.ui.info; store.save('gx.ids.info', this.ui.info); this.onChange(); }, false, null),
         this.saveState() ? e('span', { key: 'ss', style: { font: SANS, color: { good: C.good, warn: C.warn, bad: C.bad, muted: C.muted }[this.saveState()[0]] } }, this.saveState()[1]) : null,
       ]),
+      this.offerRow(e, row, btn, P, kind),
       ...(() => {
         const st = this.syncText(), msg = this.sh.msg && Date.now() - this.sh.msg.at < 120000 ? this.sh.msg : null;
         // Hidden with the info rows while all is well; a problem or a message always shows.
@@ -4952,11 +4971,16 @@ class Dispatch {
         e('span', { key: 'sdn', style: { font: SANS, color: dDirty ? C.warn : C.muted } }, dDirty ? 'Unsaved team details.' : 'No unsaved team details.')], 'sdr'),
     ];
     const planNote = canPlan
-      ? 'Affects ETA times now and how teams are built at the next Re-plan. Saving never moves a WO to another team and never changes the order. Only the Re-plan button on the board rebuilds the schedule.'
+      ? 'Affects ETA times now and how teams are built at the next Re-plan. Saving never moves a WO to another team and never changes the order. Only Re-plan (at the bottom of this menu, or the offer that appears after the team setup of H+1 is saved) rebuilds the schedule.'
       : 'Locked: only an admin can change the number of teams, hubs and shifts. Ask an admin if a team works another shift or from another hub today.';
     const planBtn = canPlan ? row('', [btn('ap', 'Save planning setup', () => this.saveSettings(), true, null), warnSave,
       e('span', { key: 'sn', style: { font: SANS, color: dirty ? C.warn : C.muted } }, dirty ? 'Unsaved changes. Shared with every screen (admin and dispatchers) once saved.' : 'No unsaved changes.'),
       this.limited ? null : btn('rs', 'Reset defaults', () => { const keep = { bases: d.bases, branch: d.branch, names: d.names, crew: d.crew, dispPlan: d.dispPlan }; this.ui.draft = { ...JSON.parse(JSON.stringify(DEF)), ...keep }; this.onChange(); })], 'act') : null;
+    // 2026-12-17: Re-plan lives here, not on the board. It rebuilds the schedule shown on the board (today or H+1).
+    const kindNow = this._ctx && this._ctx.kind, armed = this.ui.armed;
+    const rpRow = canPlan && (kindNow === 'today' || kindNow === 'next') ? row('Re-plan', [
+      btn('rp', armed ? 'Klik sekali lagi: susun ulang seluruh jadwal ' + (kindNow === 'next' ? 'H+1' : 'hari ini') : 'Re-plan ' + (kindNow === 'next' ? 'H+1' : 'hari ini'), () => this.replan(), true, armed ? { background: C.bad, borderColor: C.bad } : null),
+      lab('Menyusun ulang team dan urutan semua WO sesuai setup team yang tersimpan. WO yang sudah berjalan dan reschedule pelanggan tetap.', 'rpn')], 'rp') : null;
     const close = row('', [btn('cx', dirty ? 'Discard all unsaved changes' : 'Close', () => this.discardSettings())], 'cls');
     const box = { key: 'set', style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px', border: '1px solid ' + C.line, borderRadius: 3, background: C.paper } };
     const top = row('', [e('span', { key: 'tt', style: { font: "600 13px 'Inter',system-ui,sans-serif", color: C.ink } }, this.limited ? 'Teams & crew' : 'Settings'),
@@ -4966,7 +4990,7 @@ class Dispatch {
     if (this.limited) return e('div', box, top, ...detBlock,
       head('h2', '2 · Planning setup (number of teams, hub, shift)', planNote, canPlan ? C.warn : C.muted),
       row('Teams', [lab('Available', 'l3'), e('input', { key: 'nteams', type: 'number', ...dis, step: 1, value: d.teams, 'aria-label': 'teams', onChange: ev => { d.teams = ev.target.value === '' ? '' : +ev.target.value; this.onChange(); }, style: { width: 56, padding: '5px 8px', border: '1px solid ' + C.line, borderRadius: 3, background: canPlan ? C.white : C.soft, color: C.ink, font: MONO, outline: 'none' } }), lab('teams today', 'l3b')]),
-      ...crewRows, actions, close);
+      ...crewRows, actions, rpRow, close);
     return e('div', box, top, ...detBlock,
       head('h2', '2 · Planning setup', planNote, C.warn),
       row('Access', [chip('dp', !!d.dispPlan, 'Dispatchers may change the planning setup (number of teams, hub, shift)', null, null, () => set('dispPlan', !d.dispPlan)),
@@ -5022,7 +5046,7 @@ class Dispatch {
       ], 'base' + n)),
       row('', [btn('ab', '+ Add hub', () => { const l = bl[bl.length - 1] || { lat: -8.67, lng: 115.17 }; bl.push({ name: 'Hub ' + (bl.length + 1), lat: l.lat, lng: l.lng }); setB(); }),
         lab('Every team departs from and returns to the first (default) hub unless another hub is assigned to it under Crew or on the board. Way-back pick-ups head to the team\u2019s own hub. Removing a hub moves its teams back to the default hub. Paste coordinates from Google Maps as "lat, lng".', 'bh')], 'addb'),
-      actions, close);
+      actions, rpRow, close);
   }
   /* ---------- saving settings ----------
      The panel edits a draft. The draft is kept in this browser until it is saved or discarded, so closing the panel or the
@@ -5083,6 +5107,7 @@ class Dispatch {
     } else {
       this.ui.draft = JSON.parse(JSON.stringify(this.st.cfg));
       if (this.own()) { this.ui.draft.names = this.planNames().slice(); this.ui.draft.crew = JSON.parse(JSON.stringify(this.crewAll())); }
+      if (this.suOf(this.own())) { this.ui.draft.teams = this.nTeams(); this.ui.draft.start = this.dStart(); this.ui.draft.end = this.dEnd(); }   // setup of the day on screen
       // The panel fills in the hub list of the branch on display; do it before taking the base, so it is not a change.
       if (this._ctx && this._ctx.name) this.draftBases(this.ui.draft, this._ctx.name);
       this.draftTypes(this.ui.draft);
@@ -5161,23 +5186,57 @@ class Dispatch {
     const base = JSON.parse(this.ui.base || '{}'), out = JSON.parse(JSON.stringify(this.st.cfg));
     Object.keys(d).forEach(k => { if (JSON.stringify(d[k]) !== JSON.stringify(base[k])) out[k] = d[k]; });
     const nNew = Math.max(1, Math.min(60, Math.round(+d.teams || 1))), today = this.today();
-    const busy = [];
-    Object.keys(this.st.plans).forEach(name => {
-      const P = this.st.plans[name];
-      if (!P || !Array.isArray(P.teams) || P.date < today || P.day) return;
-      P.teams.forEach((t, i) => { if (i >= nNew && t.length) busy.push((name !== (this._ctx && this._ctx.name) ? name + ' ' : '') + this.tn(i) + ' (' + t.length + ' WO)'); });
-    });
+    const busy = [], TP = this.own();   // 2026-12-17: the setup belongs to the plan of the day on screen only
+    // Today: a team with work cannot be removed. H+1: fewer teams is allowed; the WO of the removed teams go to its H+1
+    // list until the offered Re-plan spreads them over the teams that remain.
+    if (TP && Array.isArray(TP.teams) && !(TP.day || TP.date > today)) TP.teams.forEach((t, i) => { if (i >= nNew && t.length) busy.push(this.tn(i) + ' (' + t.length + ' WO)'); });
     if (busy.length) { this.ui.saveMsg = 'Not saved: ' + busy.join(', ') + ' still ' + (busy.length > 1 ? 'have' : 'has') + ' work. Move those WO to another team or H+1 first, then lower the number of teams.'; return this.onChange(); }
     this.ui.saveMsg = null;
+    // 2026-12-17: a changed team setup (number of teams, hub or shift of a team) offers a Re-plan of the next day's plan,
+    // so its WO follow the teams that will work. Nothing is rebuilt until a dispatcher accepts.
+    const nOld = TP ? this.nTeams(TP) : Math.round(+this.st.cfg.teams || 1), was = { start: TP ? this.dStart() : this.st.cfg.start, end: TP ? this.dEnd() : this.st.cfg.end, crew: TP ? this.crewAll() : this.st.cfg.crew || [] }, chg = [];
+    if (nOld !== nNew) chg.push('jumlah team ' + nOld + ' → ' + nNew);
+    const cw = was.crew || [], cn = d.crew || [], f = (c, k) => c && c[k] != null && c[k] !== '' ? String(c[k]) : '';
+    let hubs = 0, shifts = 0;
+    for (let i = 0; i < nNew; i++) { if (f(cw[i], 'base') !== f(cn[i], 'base')) hubs++; if (f(cw[i], 'start') !== f(cn[i], 'start') || f(cw[i], 'end') !== f(cn[i], 'end')) shifts++; }
+    if (hubs) chg.push('hub ' + hubs + ' team'); if (shifts) chg.push('shift ' + shifts + ' team');
+    if (+was.start !== +d.start || +was.end !== +d.end) chg.push('jam kerja default');
     this.ui.draft = out;
     store.save(this.draftKey(), null);
     this.ui.saveAt = Date.now(); this.ui.base = null;
+    // The new setup goes into the plan on screen (today, or H+1 when the board shows H+1). The settings keep it as the
+    // default for a plan made later; other days keep their own setup.
+    if (TP && TP.date >= today) {
+      const v = x => x == null ? '' : x, dc = d.crew || [];
+      TP.su = { teams: nNew, start: +d.start, end: +d.end, crew: Array.from({ length: nNew }, (_, i) => ({ base: v((dc[i] || {}).base), start: v((dc[i] || {}).start), end: v((dc[i] || {}).end) })) };
+    }
     this.apply(false);
+    if (TP && TP.date >= today) this.syncTeams(TP);
+    if (chg.length && TP && (TP.day || TP.date > today)) { TP.offer = { at: Date.now(), by: this.user || '', what: chg.join(', ') }; this.save(); this.onChange(); }
+    else if (TP) this.save();
+  }
+  // The offer to re-plan the next day's plan after its team setup changed (see saveSettings).
+  offerRow(e, row, btn, P, kind) {
+    if (this.readOnly || !this._ctx) return null;
+    const key = this._ctx.name + '@' + this.dayAfter(1), N = this.st.plans[key], o = N && N.offer;
+    if (!o) return null;
+    const day = this.fmtDay(this.dayAfter(1));
+    const go = () => {
+      if (kind !== 'next') { this.setDay(this.dayAfter(1)); return; }
+      const { B } = this._ctx;
+      this.autoPlan(this._ctx.P, this._J, B, true); delete N.offer; delete this._ctx.P.offer;
+      this.changed('Plan ' + day + ' disusun ulang mengikuti setup team baru (' + o.what + ').');
+    };
+    const skip = () => { delete N.offer; this.changed('Re-plan ' + day + ' tidak dijalankan: susunan plan dipertahankan.'); };
+    return row('Re-plan?', [
+      e('span', { key: 'ot', style: { font: "600 12.5px 'Inter',system-ui,sans-serif", color: C.warn } }, 'Setup team untuk ' + day + ' berubah (' + o.what + (o.by ? ', oleh ' + o.by : '') + '). Susun ulang plan ' + day + ' supaya WO mengikuti team yang tersedia? Team dan urutan WO akan berubah; WO yang dipindah manual ikut disusun ulang.'),
+      btn('oy', kind === 'next' ? 'Ya, Re-plan ' + day : 'Buka plan ' + day, go, true, null),
+      btn('on', 'Tidak, pertahankan susunan', skip)], 'offer');
   }
   // A plan has one column per available team: more teams adds empty columns (they take new work orders), never moving
   // the work already planned.
   syncTeams(P) {
-    const n = Math.max(1, Math.round(+this.st.cfg.teams || 1));
+    const n = this.nTeams(P);
     if (!P || !Array.isArray(P.teams)) return;
     while (P.teams.length < n) { P.teams.push([]); (P.home || (P.home = [])).push(null); (P.tb || (P.tb = [])).push(this.hubOf(P.teams.length - 1)); (P.role || (P.role = [])).push(null); }
   }
