@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-17 (IDS: plan besok stabil, semua WO open per CID)
+
+### Fixed
+
+- **Plan hari berikutnya teracak sendiri saat di-reload.** Plan besok yang belum diubah dispatcher sebelumnya disusun ulang penuh setiap kali data berubah, kalau sudah lebih dari 10 menit sejak plan itu dibuat. Akibatnya, reload di malam hari mengacak semua team. Sekarang, setelah plan besok terbentuk:
+  - WO baru ditambahkan ke team yang masih punya jam;
+  - WO yang sudah selesai dikeluarkan;
+  - susunan yang ada tidak diubah.
+
+  Yang bisa menyusun ulang hanya tombol Re-plan. Satu-satunya pengecualian adalah plan yang baru dibuat kurang dari 3 menit dan sedang menunggu waktu tempuh jalan.
+- **WO yang lebih lama di CID yang sama tidak masuk IDS.** Data WO selama ini hanya menyimpan WO terbaru per CID. Kalau satu pelanggan punya beberapa WO open, WO yang lebih lama tidak tampil. Kalau WO terbaru sudah Closed, semua WO open lain milik pelanggan itu ikut hilang. Sekarang setiap WO open menjadi pekerjaan tersendiri.
+- Search "kenapa tidak masuk IDS" sekarang bisa menemukan WO mana pun dengan nomor WO-nya. Untuk CID yang punya beberapa WO open, yang dijelaskan adalah WO yang belum ada di IDS.
+- gxdispatch.js dan gxdata.js, import `?v=2026-12-17a`. APP_V `2026-12-17a`.
+
 ## 2026-12-16 b (IDS: ETA janji diganti ETA live)
 
 ### Changed

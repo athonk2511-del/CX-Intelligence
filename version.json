@@ -1,7 +1,16 @@
 {
-  "version": "2026-12-16b",
+  "version": "2026-12-17a",
   "note": "Daftar update untuk notifikasi di dashboard. Setiap rilis: tambahkan satu entri di paling atas 'updates', ubah 'version', dan ubah APP_V di index.html ke nilai yang sama.",
   "updates": [
+    {
+      "v": "2026-12-17a",
+      "date": "17 Des 2026",
+      "title": "IDS: plan besok tidak teracak lagi, WO lain di CID yang sama ikut masuk",
+      "items": [
+        "Plan hari berikutnya tidak lagi disusun ulang otomatis saat halaman di-reload. WO baru ditambahkan ke team yang masih ada jam, susunan yang ada tidak diubah. Hanya Re-plan yang menyusun ulang.",
+        "Semua WO open milik satu CID masuk IDS, tidak hanya WO terbaru. Sebelumnya WO yang lebih lama hilang, apalagi kalau WO terbaru sudah Closed."
+      ]
+    },
     {
       "v": "2026-12-16b",
       "date": "16 Des 2026",

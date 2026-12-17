@@ -1117,7 +1117,7 @@ class Dispatch {
       const tm = this.techMap(finP.teams.length, finP), day = this.today(), inK = new Set(finK);
       m.woFin.forEach((w, k) => { if (!inK.has(k) && String(k).slice(0, 3) === this.type && w.tech && w.fin && ymd(new Date(w.fin)) === day && tm.find(w.tech, w.techId) != null) finT.push(k); });
     }
-    const sig = [bi, cfg.maxAge, cfg.blocked, cfg.prog, cfg.gridKm, JSON.stringify(cfg.jobTypes || null), cxKeys, fKeys, finK.join(','), finT.join(','), m.woCx ? m.woCx.size : 0, m.woSt ? m.woSt.size : 0, finP && finP.js ? Object.keys(finP.js).length : 0, finP && finP.teams ? finP.teams.flat().length : 0].join('|');
+    const sig = [bi, cfg.maxAge, cfg.blocked, cfg.prog, cfg.gridKm, JSON.stringify(cfg.jobTypes || null), cxKeys, fKeys, finK.join(','), finT.join(','), m.woCx ? m.woCx.size : 0, m.woSt ? m.woSt.size : 0, m.woOpen ? m.woOpen[this.type].size : 0, finP && finP.js ? Object.keys(finP.js).length : 0, finP && finP.teams ? finP.teams.flat().length : 0].join('|');
     if (this._jobs && this._jobs.m === m && this._jobs.sig === sig) return this._jobs.v;
     if (this._zm !== m || this._zbi !== bi || this._zg !== cfg.gridKm) { this._zm = m; this._zbi = bi; this._zg = cfg.gridKm; this._zone = null; }
     const now = Date.now(), maxMs = (+cfg.maxAge || 0) * 86400e3;
@@ -1127,9 +1127,15 @@ class Dispatch {
     // meta.force) skips these filters until it is closed in the data.
     const prods = m.products || [], intra = i => /intracity/i.test(((prods[m.product ? m.product[i] : -1]) || {}).key || '');
     const blockOk = i => cfg.blocked === true || (cfg.blocked === 'intracity' && intra(i));
+    const OPEN = m.woOpen && m.woOpen[this.type], seenK = new Set();
     if (ST && INFO) for (let i = 0; i < m.count; i++) {
       if (m.branch[i] !== bi) continue;
-      const state = ST[i], w = INFO[i];
+      // 2026-12-17: every open WO of this customer becomes its own job (before: only the newest WO of the CID, so an
+      // older open WO was missing, and lost for good once the newest one closed).
+      const all = OPEN ? OPEN.get(String(m.cid[i])) : null;
+      const ws = all && all.length ? all.slice().sort((a, b) => (b.t || 0) - (a.t || 0)) : INFO[i] && ST[i] >= 0 && ST[i] <= 1 ? [INFO[i]] : [];
+      for (const w of ws) {
+      const state = all ? w.state : ST[i];
       if (!w || state < 0 || state > 1) continue;
       const fz = (this.st.meta[String(w.wo || (this.type + '-' + m.cid[i]))] || {}).force, pend = !!w.pend || /pending|re-?schedul/i.test(String(w.raw || ''));
       if (state === 1 && !cfg.prog && !pend && !fz) continue;
@@ -1144,7 +1150,9 @@ class Dispatch {
       const c = this.M.cellOf(j.lat, j.lng, cfg.gridKm * 1000);
       j.cell = { c: c[0], r: c[1], key: c[0] + ',' + c[1] };
       if ((this.st.meta[j.key] || {}).cx) { cx.push(j); continue; }
-      list.push(j);
+      if (seenK.has(j.key)) continue;
+      seenK.add(j.key); list.push(j);
+      }
     }
     // Added by hand although the customer has no point on the map (no coordinates, or a status the map does not load):
     // no location, no ETA travel from the map (a fixed drive time is used), always starts in H+1.
@@ -2230,7 +2238,10 @@ class Dispatch {
       N.teams = N.teams.map(t => t.filter(keep)); N.next = N.next.filter(keep);
       const gone = before - seen.size, add = [...want].filter(k => !seen.has(k)).concat(N.next.filter(k => N.why[k] === 'pending' && !this.aside(N, J.by.get(k))));
       const free = !N.touched && !Object.keys(N.manual || {}).length;
-      if (free && (((add.length || gone) && Date.now() - (N.built || 0) > 600000) || (N.prov && this.road.m.size && !this.road.busy()))) build(false);
+      // 2026-12-17: once built, the next day's plan is never rebuilt by itself (before: every data refresh more than 10 min
+      // after the build reshuffled an untouched plan, so a reload at night moved every team). New WO are added to teams
+      // with hours left, closed ones drop out; only Re-plan rebuilds it. Road drive times may still re-run a fresh plan.
+      if (free && N.prov && this.road.m.size && !this.road.busy() && Date.now() - (N.built || 0) < 180000) build(false);
       else if (add.length || gone) {
         N.teams.forEach((t, i) => { if (!t.length) { N.home[i] = null; if (N.role) N.role[i] = null; } });
         const js = add.map(k => J.by.get(k)).sort(this.cmp); N.next = N.next.filter(k => !add.includes(k));
@@ -3919,6 +3930,7 @@ class Dispatch {
     const woBy = (m.woBy && m.woBy[this.type]) || new Map(), ix = this.cidIndex(m), cids = [];
     const add = c => { if (c && !cids.includes(c)) cids.push(c); };
     woBy.forEach((w, cid) => { if (String(w.wo || '').toLowerCase() === qq || (qd.length >= 5 && cid === qd)) add(cid); });
+    if (m.woOpen && m.woOpen[this.type]) m.woOpen[this.type].forEach((L, cid) => { if (L.some(w => String(w.wo || '').toLowerCase() === qq)) add(cid); });
     if (qd.length >= 5 && ix.has(qd)) add(qd);
     for (let i = 0; i < m.count && cids.length < 6; i++) {
       if (String(m.uid[i] || '').toLowerCase() === qq || (qq.length >= 4 && !/^\d+$/.test(qq) && String(m.name[i] || '').toLowerCase().includes(qq))) add(String(m.cid[i]).replace(/\D/g, ''));
@@ -3927,7 +3939,10 @@ class Dispatch {
   }
   diag(cid) {
     const x = this._ctx, m = x.m, cfg = this.st.cfg, J = this._Jt || this._J, ix = this.cidIndex(m);
-    const woBy = (m.woBy && m.woBy[this.type]) || new Map(), w = woBy.get(cid), i = ix.has(cid) ? ix.get(cid) : null;
+    const woBy = (m.woBy && m.woBy[this.type]) || new Map(), i = ix.has(cid) ? ix.get(cid) : null;
+    // 2026-12-17: with several open WO on one CID, explain the one that is not in IDS (else the newest open one).
+    const ol = m.woOpen && m.woOpen[this.type] && m.woOpen[this.type].get(cid);
+    const w = ol && ol.length ? (ol.find(o => !J.by.has(String(o.wo))) || ol.slice().sort((a, b) => (b.t || 0) - (a.t || 0))[0]) : woBy.get(cid);
     const out = { cid, w, i, uid: i != null ? m.uid[i] || '' : '', name: i != null ? m.name[i] || '' : '', reasons: [], can: false };
     const when = t => { const d = new Date(t); return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
     if (!w) { out.reasons.push('Tidak ada WO ' + this.type + ' yang masih open untuk CID ini di data WO' + (m.woUpdated ? (m.woSrc === 'api' ? ' (data GX One ' : ' (file WO terakhir di-upload ') + when(m.woUpdated) + ')' : '') + (m.woSrc === 'api' ? '. Data diperbarui setiap menit. Bisa jadi WO-nya sudah Closed atau Cancelled, atau tipenya bukan ' : '. WO yang dibuat setelah upload terakhir belum terbaca: upload ulang file WO. Bisa juga WO-nya sudah Cancelled atau tipenya bukan ') + this.type + '.'); return out; }
