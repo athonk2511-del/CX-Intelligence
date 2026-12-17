@@ -2073,6 +2073,24 @@ export async function idsTeamPost(body) {
   return out;
 }
 
+// FO Maintenance (role team) closes a technician alarm (roles.gs LIVE30, action idsidle). body: { type, k, agent, reason, note, msg }.
+export async function idsIdlePost(body) {
+  const k = readKey();
+  const res = await fetch(PROXY_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'idsidle', key: k, ...body }) });
+  let out; try { out = JSON.parse(await res.text()); } catch (e) { throw new Error('The proxy did not answer. Paste roles.gs LIVE30 and deploy a new version.'); }
+  if (out.error) { const err = new Error(out.error === 'UNAUTHORIZED' ? 'Access key rejected' : out.error === 'Unknown action' || out.error === 'View only: this account cannot change the plan.' ? 'Proxy belum bisa menyimpan alarm dari FO Maintenance. Paste roles.gs LIVE30 lalu deploy versi baru.' : out.error); err.ids = out.ids || null; throw err; }
+  return out;
+}
+
+// Kelurahan / kecamatan of Plus Codes (geo.gs LIVE30). pts: [[plusCode, lat, lng]]. Answers { geo: { code: [kel, kec, kab, prov] | 0 }, more, note }.
+export async function geoPost(pts) {
+  const k = readKey(); if (!useProxy() || !k || !pts || !pts.length) return { geo: {} };
+  const res = await fetch(PROXY_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'geo', key: k, pts }) });
+  let out = null; try { out = JSON.parse(await res.text()); } catch (e) {}
+  if (!out || out.error) throw new Error((out && out.error) || 'The proxy did not answer the place-name request.');
+  return out;
+}
+
 // Daily history of the plans (apps-script/history.gs). get: { snap, at, by } of one day or { days } of a month.
 export async function idsHistGet(type, branch, q) {
   const k = readKey(); if (!useProxy() || !k) return { days: [], snap: null };

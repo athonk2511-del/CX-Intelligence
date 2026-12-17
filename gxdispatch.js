@@ -113,6 +113,8 @@ const DEF = {
   lunchAt: 720, lunchMin: 60, gridMin: 3, floatPct: 10, slaB0: 300, slaBd: 200,
   sla: 12, slaVip: 6, nearH: 3, rebOn: true, rebAt: 720, nearM: 500, nearDelay: 60, ciM: 50, coM: 150, coKmh: 10, coMin: 10, coBack: 60, jobTypes: null,
   idleOn: true, idleStop: 30, idleHub: 20, idleHubLeft: 90, idleLong: 60, idleHubM: 300,   // technician alarms (2026-11-24)
+  idleTeam: true,   // 2026-12-17: FO Maintenance screens get the technician alarm pop-up too and can close it
+  ciEarly: 180,     // 2026-12-17: a check-in may be up to this many minutes before the team's shift start (early start)
 };
 
 const pad = n => String(n).padStart(2, '0');
@@ -636,7 +638,7 @@ class Dispatch {
   /* Running text at the bottom of the screen (2026-12-01), instead of the flashing pop-ups: every open follow-up and
      technician alarm, scrolling slowly, paused under the pointer. A click opens its form. */
   alertTicker(e) {
-    if (this.readOnly) return null;
+    if (!this.canIdle()) return null;
     const cust = j => j.wo + ' (' + (j.uid || 'CID ' + j.cid) + (j.name ? ' · ' + j.name : '') + ')';
     const items = this.fuOpen().map(x => ({ k: x.k, at: x.f.at, tag: 'FOLLOW-UP', bg: '#1C64B4', t: x.f.tn + ' check-in di ' + x.a.wo + ' pukul ' + hm(x.f.ci) + (x.b ? '. Follow-up ' + cust(x.b) + ', ETA ' + hm(x.f.from) + '–' + hm(x.f.to) : '. Tidak ada pelanggan berikutnya') }))
       .concat(this.idleOpen().map(x => ({ k: x.k, at: x.a.at, tag: IDLE_T[x.a.type].toUpperCase(), bg: '#B4231A', t: x.a.tn + ' ' + this.idleText(x.a) }))).sort((a, b) => b.at - a.at);
@@ -653,7 +655,7 @@ class Dispatch {
           e('div', { className: 'gx-tick-in', style: { display: 'inline-flex', paddingLeft: '100%', animation: 'gxTicker ' + (16 + items.length * 12) + 's linear infinite' } }, ...items.map(one)))));
   }
   fuPopup(e) {
-    if (this.readOnly) return null;
+    if (!this.canIdle()) return null;
     if (!this._fuT && typeof window !== 'undefined') {
       this._fuT = setInterval(() => this.fuTick(), 5000);
       const unlock = () => { try { const AC = window.AudioContext || window.webkitAudioContext; if (AC) { this._ac = this._ac || new AC(); this._ac.resume(); } } catch (x) {} };
@@ -769,18 +771,34 @@ class Dispatch {
     if (a.type === 'hub') return 'di ' + (a.place || 'kantor') + ' sejak ' + hm((t => t.getHours() * 60 + t.getMinutes())(new Date(a.since))) + ' (' + mins(a.since) + ' menit) padahal masih ada ' + a.left + ' WO';
     return 'berhenti di luar lokasi WO sejak ' + hm((t => t.getHours() * 60 + t.getMinutes())(new Date(a.since))) + ' (' + mins(a.since) + ' menit), masih ada ' + a.left + ' WO';
   }
-  idleOpen() { return this.readOnly ? [] : this.idleRecs().filter(r => !r.a.ackAt && !r.a.endAt); }
+  // Who answers technician alarms: dispatchers and admins, and FO Maintenance (role team) unless the admin turned it off.
+  canIdle() { return !this.readOnly || !!(this.teamEdit && this.api && this.api.idle && this.st.cfg.idleTeam !== false); }
+  idleOpen() { return this.canIdle() ? this.idleRecs().filter(r => !r.a.ackAt && !r.a.endAt) : []; }
   idleAck(k, agent, reason, note) {
     const r = (this.st.meta[k] || {}).idle; if (!r || r.ackAt) return;
     const who = String(agent || '').replace(/\s+/g, ' ').trim().slice(0, 40), why = String(reason || '').trim(); if (!who || !why) return;
+    if (this.readOnly) return this.idleAckRemote(k, r, who, why, note);
     Object.assign(r, { agent: who, reason: why, note: String(note || '').trim().slice(0, 200) || null, by: this.user || '', ackAt: Date.now() });
     let L = []; try { L = store.load('gx.ids.agents') || []; } catch (e) {}
     store.save('gx.ids.agents', [who, ...L.filter(x => x !== who)].slice(0, 12));
     this.ui.idName = ''; this.ui.idWhy = ''; this.ui.idNote = ''; this.ui.alertSel = null;
     this.changed('Alarm ' + r.tn + ' (' + IDLE_T[r.type] + ') ditangani ' + who + ': ' + why + (r.note ? ' — ' + r.note : '') + '.');
   }
+  // FO Maintenance: the alarm record alone goes to the proxy (action idsidle); the rest of the plan is never sent.
+  idleAckRemote(k, r, who, why, note) {
+    const sh = this.sh, nt = String(note || '').trim().slice(0, 200) || null;
+    Object.assign(r, { agent: who, reason: why, note: nt, by: this.user || '', ackAt: Date.now() });
+    let L = []; try { L = store.load('gx.ids.agents') || []; } catch (e) {}
+    store.save('gx.ids.agents', [who, ...L.filter(x => x !== who)].slice(0, 12));
+    this.ui.idName = ''; this.ui.idWhy = ''; this.ui.idNote = ''; this.ui.alertSel = null; this._teamBusy = (this._teamBusy || 0) + 1; this.onChange();
+    const msg = 'Alarm ' + r.tn + ' (' + IDLE_T[r.type] + ') ditangani ' + who + ': ' + why + (nt ? ' — ' + nt : '');
+    this.api.idle({ type: this.type, k, agent: who, reason: why, note: nt, msg })
+      .then(out => { if (out && out.ids) this.shApply(out.ids); sh.msg = { at: Date.now(), text: 'Tersimpan: ' + msg }; })
+      .catch(err => { r.ackAt = null; r.agent = null; r.reason = null; r.note = null; r.by = null; sh.msg = { at: Date.now(), text: 'Alarm belum tersimpan: ' + ((err && err.message) || err) }; if (err && err.ids) this.shApply(err.ids); else this.shPoll(true); })
+      .finally(() => { this._teamBusy = Math.max(0, (this._teamBusy || 0) - 1); this.onChange(); });
+  }
   idlePopup(e) {
-    if (this.readOnly) return null;
+    if (!this.canIdle()) return null;
     const L = this.idleOpen(), x = L.find(q => q.k === this.ui.alertSel); if (!x) return null;
     const a = x.a;
     let names = []; try { names = store.load('gx.ids.agents') || []; } catch (er) {}
@@ -2682,7 +2700,7 @@ class Dispatch {
     });
     const gone = P.gone || (P.gone = {}), now = Date.now();
     P.doneK = {}; P.hold = hold; done.concat(Object.keys(hold)).forEach(k => { gone[k] = now; P.doneK[k] = 1; });
-    P.date = today; P.ev = {}; delete P.ghost; delete P.pendS; delete P.e0; delete P.e1; delete P.js; delete P.lost; P.prov = false; P.reb = this.nowMin() >= this.st.cfg.rebAt ? today : null; P.touched = true; P.v = MOD_V;
+    P.date = today; P.ev = {}; delete P.ghost; delete P.pendS; delete P.e0; delete P.e1; delete P.epre; delete P.js; delete P.lost; P.prov = false; P.reb = this.nowMin() >= this.st.cfg.rebAt ? today : null; P.touched = true; P.v = MOD_V;
     this.stale = null; this.ui.newArmed = false;
     this.note('Plan of ' + this.fmtDay(from) + ' kept for ' + this.fmtDay(today) + ' as it was (same teams and order, no re-plan)' + (done.length ? '; ' + done.length + ' checked-out WO taken out' : '') + (slip.length ? '; ' + slip.length + ' WO started but not finished on ' + this.fmtDay(from, true) + ' got aging +' + AGING : '') + '. Customer confirmations and notes kept.');
     this.ver++; this.save(); this.onChange();
@@ -2980,9 +2998,22 @@ class Dispatch {
     if (!P || P.date !== this.today() || P.day) return false;
     const now = this.nowMin(), E0 = P.e0 || (P.e0 = {}); let ch = false;
     const E1 = P.e1 || (P.e1 = {});
+    const PRE = P.epre || (P.epre = {});
     T.forEach((t, i) => {
-      if (now < this.tstart(i)) return;
+      if (now < this.tstart(i)) {
+        // 2026-12-17: before the shift start the first WO keeps a provisional ETA (updated while the route changes), so a
+        // team that checks in early still has the ETA of the plan. It becomes final at the shift start.
+        t.rows.forEach((r, idx) => {
+          if (this.ciOf(r.j) != null || this.coOf(r.j) != null || !isFinite(r.arr)) return;
+          if (idx === 0) { const m = Math.round(r.arr); if (E0[r.k] == null || PRE[r.k]) { if (E0[r.k] !== m || !PRE[r.k]) { E0[r.k] = m; E1[r.k] = { m, s: 'shift' }; PRE[r.k] = 1; ch = true; } } }
+          else if (PRE[r.k]) { delete E0[r.k]; delete E1[r.k]; delete PRE[r.k]; ch = true; }
+          // early start: the WO before it was already checked out before the shift start, so its ETA is final now
+          if (idx > 0 && !PRE[r.k] && E1[r.k] == null && this.coOf(t.rows[idx - 1].j) != null) { const m = Math.round(r.arr); if (E0[r.k] == null) E0[r.k] = m; E1[r.k] = { m, s: 'co', after: t.rows[idx - 1].j.wo }; ch = true; }
+        });
+        return;
+      }
       t.rows.forEach((r, idx) => {
+        if (PRE[r.k] && this.ciOf(r.j) == null && this.coOf(r.j) == null) { if (idx > 0) { delete E0[r.k]; delete E1[r.k]; } delete PRE[r.k]; ch = true; }
         if (this.ciOf(r.j) != null || this.coOf(r.j) != null || !isFinite(r.arr)) return;
         if (E0[r.k] == null) { E0[r.k] = Math.round(r.arr); ch = true; }
         // ETA live: frozen once the WO before it in the route is checked out (the first WO of a route: at the shift start).
@@ -3118,6 +3149,7 @@ class Dispatch {
         const ciT = this.ciOf(j);
         if (P.date === this.today() && !P.day) { const pt = this.punctText(this.punct(P, j, true)); if (pt) f.push(pt); }
         if (j.t > 0) f.push(['info', 'Dibuat di GX One ' + created(j.t)]);
+        if (ciT != null && ti != null && ciT < this.tstart(ti)) f.push(['info', 'Check-in lebih awal: ' + hm(ciT) + ', sebelum shift mulai ' + hm(this.tstart(ti)) + ' (' + Math.round(this.tstart(ti) - ciT) + ' menit lebih awal)']);
         if (ciT != null) f.push(['good', 'Checked in ' + hm(ciT) + (ciM.ciAuto && ciM.ciAuto.src ? ' · dari GX One' : ciM.ciAuto ? ' · automatic, tracker ' + ciM.ciAuto.dev + ' ' + ciM.ciAuto.m + ' m away' : '')]);
         if (co != null) f.push(['good', 'Checked out ' + hm(co) + (ciT != null ? ' · ' + Math.round(co - ciT) + ' min on site' : '') + (ciM.coAuto && ciM.coAuto.src ? ' · dari GX One' : ciM.coAuto ? ' · automatic, tracker ' + ciM.coAuto.dev + ' ' + ciM.coAuto.m + ' m away at ' + ciM.coAuto.kmh + ' km/h' : '') + (Math.abs(dv) < 1 ? ', as projected' : ', ' + Math.abs(dv) + ' min ' + (dv < 0 ? 'earlier' : 'later') + ' than projected')]);
         if (co != null && ciT == null) f.push(['warn', 'Check-in time missing: type the arrival time']);
@@ -3414,7 +3446,9 @@ class Dispatch {
     const v = +m[1] * 60 + +m[2];
     if (+m[1] > 23 || +m[2] > 59) { err[ek] = 'Not a time of day.'; return this.onChange(); }
     if (v > this.nowMin() + 5) { err[ek] = word + ' cannot be later than now (' + hm(this.nowMin()) + ').'; return this.onChange(); }
-    if (i != null && v < this.tstart(i)) { err[ek] = word + ' cannot be before the shift start (' + hm(this.tstart(i)) + ').'; return this.onChange(); }
+    // 2026-12-17: early start allowed (a team may leave before its shift start, which counts from the end of loading).
+    const early = Math.max(0, Math.round(+(this.st.cfg.ciEarly ?? DEF.ciEarly) || 0));
+    if (i != null && v < this.tstart(i) - early) { err[ek] = early ? word + ' paling awal ' + hm(this.tstart(i) - early) + ' (' + early + ' menit sebelum shift mulai ' + hm(this.tstart(i)) + ').' : word + ' cannot be before the shift start (' + hm(this.tstart(i)) + ').'; return this.onChange(); }
     const ci = this.ciOf(j), co = this.coOf(j);
     if (kind === 'co' && ci != null && v < ci) { err[ek] = 'Check-out cannot be before the check-in (' + hm(ci) + ').'; return this.onChange(); }
     if (kind === 'ci' && co != null && v > co) { err[ek] = 'Check-in cannot be after the check-out (' + hm(co) + ').'; return this.onChange(); }
@@ -3626,14 +3660,48 @@ class Dispatch {
         }),
         e('p', { style: { margin: 0, padding: '6px 10px', font: small, color: C.muted } }, 'Cancelled WO have no team, ETA or map pin, on every screen and on later days. They leave this list once the WO is closed in the source data.')) : null);
   }
-  // Plus Code line under the CID: "85P8+9W Kerobokan Kelod, Bali". A click shows the WO on the map.
+  /* ---------- place names of WO locations (2026-12-17) ----------
+     Kelurahan / desa, kecamatan, kabupaten / kota and provinsi of a Plus Code, as Google Maps names them. Asked once per
+     location through the proxy (geo.gs, Google geocoder), kept on the proxy and in this browser (gx.geo.v1). */
+  geoMap() {
+    if (!this._geo) { let o = null; try { o = store.load('gx.geo.v1'); } catch (e) {} this._geo = new Map(o && typeof o === 'object' ? Object.entries(o) : []); }
+    return this._geo;
+  }
+  geoOf(j, noAsk) {
+    const pc = j && !j.noLoc ? plusCode(j.lat, j.lng) : null; if (!pc) return null;
+    const G = this.geoMap(), v = G.get(pc.full);
+    if (v !== undefined) return v || null;
+    if (!noAsk && this.api && this.api.geo && !(this._geoMiss && this._geoMiss.has(pc.full))) {
+      const Q = this._geoQ || (this._geoQ = new Map()); if (!Q.has(pc.full)) Q.set(pc.full, [pc.full, +(+j.lat).toFixed(7), +(+j.lng).toFixed(7)]);
+      if (!this._geoT && !this._geoBusy) this._geoT = setTimeout(() => this.geoFlush(), 1200);
+    }
+    return null;
+  }
+  geoFlush() {
+    this._geoT = null; const Q = this._geoQ; if (!Q || !Q.size || this._geoBusy || !this.api || !this.api.geo) return;
+    const pts = [...Q.values()].slice(0, 60); pts.forEach(p => Q.delete(p[0])); this._geoBusy = true;
+    this.api.geo(pts).then(out => {
+      const G = this.geoMap(), g = (out && out.geo) || {}; let n = 0;
+      pts.forEach(p => { if (g[p[0]] !== undefined) { G.set(p[0], g[p[0]] || 0); n++; } else if (!(out && out.more)) (this._geoMiss || (this._geoMiss = new Set())).add(p[0]); else Q.set(p[0], p); });
+      if (out && out.note && !out.more) pts.forEach(p => { if (g[p[0]] === undefined) (this._geoMiss || (this._geoMiss = new Set())).add(p[0]); });
+      if (G.size > 5000) [...G.keys()].slice(0, G.size - 5000).forEach(k => G.delete(k));
+      try { store.save('gx.geo.v1', Object.fromEntries(G)); } catch (e) {}
+      if (n) { this.ver++; this.onChange(); }
+      this._geoBusy = false; if (Q.size) this._geoT = setTimeout(() => this.geoFlush(), out && out.note ? 60000 : 2500);
+    }).catch(() => { this._geoBusy = false; this._geoT = setTimeout(() => this.geoFlush(), 60000); });
+  }
+  geoText(g) { return g ? [g[0], g[1] ? 'Kec. ' + g[1] : '', g[3] || ''].filter(Boolean).join(', ') : ''; }
+  geoFull(g) { return g ? [g[0] ? 'Kelurahan/Desa ' + g[0] : '', g[1] ? 'Kecamatan ' + g[1] : '', g[2] || '', g[3] || ''].filter(Boolean).join(', ') : ''; }
+  // Plus Code line under the CID: "659P+VG Jimbaran, Kec. Kuta Selatan, Bali" (Google names), until those are known
+  // "85P8+9W Kerobokan Kelod, Bali" (customer area). A click shows the WO on the map.
   plusLine(e, j, key) {
     const pc = j.noLoc ? null : plusCode(j.lat, j.lng);
     if (!pc) return null;
-    const place = [j.area, String((this._ctx && this._ctx.name) || '').replace(/^globalxtreme\s+/i, '')].filter(Boolean).join(', ');
+    const g = this.geoOf(j);
+    const place = g ? this.geoText(g) : [j.area, String((this._ctx && this._ctx.name) || '').replace(/^globalxtreme\s+/i, '')].filter(Boolean).join(', ');
     const txt = pc.short + (place ? ' ' + place : '');
     return e('button', { key: key || 'pc', type: 'button', 'data-plus': pc.full, onClick: ev => { ev.stopPropagation(); this.locate(j); },
-      title: 'Plus Code ' + pc.full + (place ? ' (' + txt + ')' : '') + '. Klik untuk melihat di peta.', 'aria-label': 'Plus Code ' + txt + ', show on the map',
+      title: 'Plus Code ' + pc.full + (g ? ' · ' + this.geoFull(g) : place ? ' (' + txt + ')' : '') + '. Klik untuk melihat di peta.', 'aria-label': 'Plus Code ' + txt + ', show on the map',
       style: { display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%', padding: 0, border: 0, background: 'none', color: URG.blue.c, font: MONO, textAlign: 'left', cursor: 'pointer', textDecoration: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: 2 } },
       e('svg', { width: 11, height: 11, viewBox: '0 0 24 24', 'aria-hidden': 'true', style: { flex: '0 0 auto' } }, e('path', { fill: 'currentColor', d: 'M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z' })),
       e('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, txt));
@@ -4504,7 +4572,7 @@ class Dispatch {
     const gxSt = j => { const g = this.gxRep(j); return (g && g.st) || (j.prog ? 'In Progress' : j.pend ? 'Pending' : 'Open'); };
     const woCols = ['Tanggal', 'Cabang', 'Tipe', 'Team', 'Teknisi GX One', 'Urutan', 'Nomor WO', 'CID', 'User ID', 'Pelanggan', 'Area', 'Pekerjaan', 'Kategori',
       'Prioritas', 'Skor', 'Status WO (GX One)', 'Status pelanggan', 'Status teknisi', 'ETA', 'Perkiraan selesai', 'Check-in', 'Check-out', 'Lama di lokasi (menit)',
-      'Durasi rencana (menit)', 'Perjalanan (menit)', 'Jarak (km)', 'Alasan H+1', 'Catatan', 'Tiba (GX One)', 'Jarak teknisi ke titik WO saat tiba (m)', 'Latitude', 'Longitude', 'Plus Code', 'Google Maps',
+      'Durasi rencana (menit)', 'Perjalanan (menit)', 'Jarak (km)', 'Alasan H+1', 'Catatan', 'Tiba (GX One)', 'Jarak teknisi ke titik WO saat tiba (m)', 'Latitude', 'Longitude', 'Plus Code', 'Kelurahan/Desa', 'Kecamatan', 'Kabupaten/Kota', 'Google Maps',
       'Dibuat di GX One', 'ETA (dikunci)', 'ETA dikunci saat', 'Selisih vs ETA (menit)', 'Ketepatan kedatangan',
       'Alasan terlambat', 'Catatan alasan', 'Alasan dari'];
     const RP = today && !P.day ? this.punctReport(P, T) : null, LW = new Map(RP ? RP.late.map(z => [z.j.key, z.w]) : []);
@@ -4518,7 +4586,7 @@ class Dispatch {
       return [date, branch, this.type, team, tech, pos, j.wo, j.cid, j.uid || '', j.name || '', j.area || '', j.prob || '', j.cat || '', j.tier || '', Math.round(this.score(j)), gxSt(j),
         CONF[mt.conf || 'none'] || '', STAT[mt.stat || 'none'] || '', r ? tm(r.arr) : '', r ? tm(r.end) : '', tm(ci), tm(co), ci != null && co != null ? Math.max(0, Math.round(co - ci)) : '',
         Math.round(this.dur(j)), r ? r.hop : '', r ? Math.round(r.d * 10) / 10 : '', team === 'H+1' ? ({ internal: 'Internal', customer: 'Permintaan pelanggan', pending: 'Pending', manual: 'Ditambah manual' }[P.why[j.key]] || 'Internal') : '',
-        note, arrOf(j) && arrOf(j)[0] ? new Date(arrOf(j)[0]).toTimeString().slice(0, 5) : '', arrOf(j) && arrOf(j)[1] != null ? arrOf(j)[1] : '', isFinite(j.lat) ? +(+j.lat).toFixed(6) : '', isFinite(j.lng) ? +(+j.lng).toFixed(6) : '', (plusCode(j.lat, j.lng) || {}).full || '', gm(j), ...pxOf(j), ...lwOf(j)];
+        note, arrOf(j) && arrOf(j)[0] ? new Date(arrOf(j)[0]).toTimeString().slice(0, 5) : '', arrOf(j) && arrOf(j)[1] != null ? arrOf(j)[1] : '', isFinite(j.lat) ? +(+j.lat).toFixed(6) : '', isFinite(j.lng) ? +(+j.lng).toFixed(6) : '', (plusCode(j.lat, j.lng) || {}).full || '', ...(g => g ? [g[0] || '', g[1] || '', g[2] || ''] : ['', '', ''])(this.geoOf(j, true)), gm(j), ...pxOf(j), ...lwOf(j)];
     };
     const wo = [], sum = [];
     T.forEach((t, n) => {
@@ -4547,7 +4615,7 @@ class Dispatch {
     return {
       file: 'IDS ' + this.type + ' ' + (branch || 'semua') + ' ' + date,
       sheets: [
-        { name: 'Work orders', cols: woCols, rows: wo, widths: { 'Pelanggan': 26, 'Nomor WO': 22, 'Teknisi GX One': 30, 'Plus Code': 14, 'Google Maps': 44, 'Catatan': 30, 'Area': 22 } },
+        { name: 'Work orders', cols: woCols, rows: wo, widths: { 'Pelanggan': 26, 'Nomor WO': 22, 'Teknisi GX One': 30, 'Plus Code': 14, 'Kelurahan/Desa': 20, 'Kecamatan': 18, 'Kabupaten/Kota': 20, 'Google Maps': 44, 'Catatan': 30, 'Area': 22 } },
         { name: 'Per team', cols: ['Tanggal', 'Cabang', 'Tipe', 'Team', 'Teknisi GX One', 'Jumlah WO', 'Sudah check-in', 'Sudah check-out', 'Belum selesai', 'Jam kerja (menit)', 'Perjalanan (menit)', 'Jarak (km)', 'Shift mulai', 'Shift selesai', 'Perkiraan selesai', 'Tracker', 'Status tracker'], rows: sum, widths: { 'Teknisi GX One': 30, 'Tracker': 24 } },
         ...(RP ? [{ name: 'Ketepatan', cols: ['Patokan', 'WO dinilai', 'Tepat waktu', '% tepat waktu', 'Delay', '% delay', 'Lebih cepat', '% lebih cepat', 'Belum tiba, lewat ETA', '% belum tiba'],
           rows: [['vs ETA', RP.all.prom]].map(([l, y]) => [l, y.n, y.ontime, pctOf(y.ontime, y.n), y.late, pctOf(y.late, y.n), y.early, pctOf(y.early, y.n), y.wait, pctOf(y.wait, y.n)])
@@ -5020,11 +5088,12 @@ class Dispatch {
         lab('· Anchor teams with hours left take jobs within', 'l11'), num('ring2', 48), lab('cells (1 = the 8 neighbours) · a floater drives at most', 'l12'), num('hop2', 56), lab('min between jobs', 'l13')]),
       row('Nearby', [lab('Do a WO within', 'nb1'), num('nearM', 64, 50), lab('m of the job just finished next, if no WO misses its SLA, urgent VIP are never delayed and a higher-priority WO waits at most', 'nb2'), num('nearDelay', 56, 5), lab('min more (0 m = off)', 'nb3')]),
       row('Auto check-in', [lab('A WO is checked in automatically when its team\u2019s tracker is within', 'ac1'), num('ciM', 56, 10), lab('m of it and parked (5 km/h or slower, or two positions in a row inside the radius). 0 = off. Dispatchers can always change the status by hand.', 'ac2')]),
+      row('Early check-in', [lab('A check-in may be up to', 'ec1'), num('ciEarly', 56, 15), lab('min before the team\u2019s shift start (technicians who leave before loading time ends). Earlier times are refused as typing mistakes. 0 = not before the shift start.', 'ec2')]),
       row('Auto check-out', [lab('A checked-in WO is checked out when its team\u2019s tracker is more than', 'ao1'), num('coM', 60, 10), lab('m away and driving (', 'ao2'), num('coKmh', 52, 1), lab('km/h or faster, or two positions in a row farther away), at least', 'ao3'), num('coMin', 52, 1),
         lab('min after the check-in. Two positions in a row must be outside, and a position that jumps faster than 130 km/h is ignored as a GPS jump. The check-out time is when the technician left the site, worked back from the distance and speed (never before the last position on site). 0 m = off. Keep this radius well above the check-in radius so GPS drift on site never checks a job out.', 'ao4')]),
       row('Back on site', [lab('An automatic check-out is undone when the technician is back and parked at the same WO within', 'ab1'), num('coBack', 56, 5),
         lab('min (two positions in a row inside the check-out radius, or one inside the check-in radius), unless the team has checked in at another WO since. The job shows "Back on site" so the dispatcher can ask about a problem. At most 3 times per WO a day. 0 = off.', 'ab2')]),
-      row('Technician alarm', [e('label', { key: 'ion', style: { display: 'inline-flex', alignItems: 'center', gap: 4, font: SANS, color: C.ink } }, e('input', { type: 'checkbox', checked: d.idleOn !== false, onChange: ev => set('idleOn', ev.target.checked), style: { margin: 0 } }), 'On'), lab('· Alarm when a team with WO left stops more than', 'ia1'), num('idleStop', 52, 5), lab('min away from its WO and hubs (not on a break, lunch or mass outage) · stays at a hub (within', 'ia2'), num('idleHubM', 60, 50),
+      row('Technician alarm', [e('label', { key: 'ion', style: { display: 'inline-flex', alignItems: 'center', gap: 4, font: SANS, color: C.ink } }, e('input', { type: 'checkbox', checked: d.idleOn !== false, onChange: ev => set('idleOn', ev.target.checked), style: { margin: 0 } }), 'On'), e('label', { key: 'iteam', title: 'Role FO Maintenance (SPV FO) ikut menerima pop-up dan bunyi alarm, lalu bisa mengisi hasil konfirmasi dan menutupnya.', style: { display: 'inline-flex', alignItems: 'center', gap: 4, font: SANS, color: C.ink } }, e('input', { type: 'checkbox', checked: d.idleTeam !== false, onChange: ev => set('idleTeam', ev.target.checked), style: { margin: 0 } }), 'Juga di layar FO Maintenance'), lab('· Alarm when a team with WO left stops more than', 'ia1'), num('idleStop', 52, 5), lab('min away from its WO and hubs (not on a break, lunch or mass outage) · stays at a hub (within', 'ia2'), num('idleHubM', 60, 50),
         lab('m) more than', 'ia3'), num('idleHub', 52, 5), lab('min with at least', 'ia4'), num('idleHubLeft', 56, 10), lab('min of its shift left, after its day started · stays checked in at a WO more than', 'ia5'), num('idleLong', 52, 10),
         lab('min past the planned duration. The pop-up rings on every dispatcher screen until a dispatcher enters who called the team and what they said. Every alarm is kept in the day\u2019s alarm history.', 'ia6')]),
       row('Way back', [lab('Every team with hours left picks up WO on the way back to its base, at most', 'wb1'), num('homeDetour', 56, 5), lab('min extra drive per stop, highest score first', 'wb2')]),
@@ -5128,7 +5197,7 @@ class Dispatch {
   discardSettings() { store.save(this.draftKey(), null); this.ui.settings = false; this.ui.draft = null; this.ui.base = null; this.onChange(); }
   // Fields that change how the plan is built. Team names and app IDs do not: saving only those keeps the board as it is.
   replanKeys(base, d) {
-    const keys = Object.keys(d).filter(k => JSON.stringify(d[k]) !== JSON.stringify(base[k]) && !['names', 'branch', 'cellA', 'routeA', 'defV', 'hubV', 'ciM', 'coM', 'coKmh', 'coMin', 'coBack', 'massH', 'massM', 'idleOn', 'idleStop', 'idleHub', 'idleHubLeft', 'idleLong', 'idleHubM'].includes(k));
+    const keys = Object.keys(d).filter(k => JSON.stringify(d[k]) !== JSON.stringify(base[k]) && !['names', 'branch', 'cellA', 'routeA', 'defV', 'hubV', 'ciM', 'coM', 'coKmh', 'coMin', 'coBack', 'massH', 'massM', 'idleOn', 'idleStop', 'idleHub', 'idleHubLeft', 'idleLong', 'idleHubM', 'idleTeam', 'ciEarly'].includes(k));
     if (keys.includes('crew')) {
       const strip = a => JSON.stringify((a || []).map(x => x ? { base: x.base, start: x.start, end: x.end } : null));
       if (strip(d.crew) === strip(base.crew)) keys.splice(keys.indexOf('crew'), 1);
@@ -5259,7 +5328,7 @@ class Dispatch {
       teams: Math.round(clean(d.teams, 1, 60, DEF.teams)), gridKm: d.gridKm,
       speed: clean(d.speed, 5, 80, DEF.speed), road: clean(d.road, 1, 2.5, DEF.road), roadOn: !!d.roadOn, osrm,
       zTour: clean(d.zTour, 1, 4, DEF.zTour), zDense: clean(d.zDense, 1, 4, DEF.zDense), zMid: clean(d.zMid, 1, 4, DEF.zMid), zOpen: clean(d.zOpen, 1, 4, DEF.zOpen), tR: clean(d.tR, 0.5, 10, DEF.tR),
-      maxHop: clean(d.maxHop, 5, 180, DEF.maxHop), ring: Math.round(clean(d.ring, 0, 5, DEF.ring)), ring2: Math.round(clean(d.ring2, 0, 8, DEF.ring2)), hop2: clean(d.hop2, 5, 240, DEF.hop2), homeDetour: clean(d.homeDetour, 0, 120, DEF.homeDetour), nearM: Math.round(clean(d.nearM, 0, 3000, DEF.nearM)), nearDelay: clean(d.nearDelay, 0, 240, DEF.nearDelay), ciM: Math.round(clean(d.ciM, 0, 500, DEF.ciM)), coM: Math.round(clean(d.coM, 0, 2000, DEF.coM)), coKmh: clean(d.coKmh, 3, 60, DEF.coKmh), coMin: clean(d.coMin, 0, 240, DEF.coMin), coBack: clean(d.coBack, 0, 480, DEF.coBack), idleOn: d.idleOn !== false, idleStop: clean(d.idleStop, 10, 240, DEF.idleStop), idleHub: clean(d.idleHub, 5, 240, DEF.idleHub), idleHubLeft: clean(d.idleHubLeft, 0, 480, DEF.idleHubLeft), idleLong: clean(d.idleLong, 10, 480, DEF.idleLong), idleHubM: clean(d.idleHubM, 50, 2000, DEF.idleHubM),
+      maxHop: clean(d.maxHop, 5, 180, DEF.maxHop), ring: Math.round(clean(d.ring, 0, 5, DEF.ring)), ring2: Math.round(clean(d.ring2, 0, 8, DEF.ring2)), hop2: clean(d.hop2, 5, 240, DEF.hop2), homeDetour: clean(d.homeDetour, 0, 120, DEF.homeDetour), nearM: Math.round(clean(d.nearM, 0, 3000, DEF.nearM)), nearDelay: clean(d.nearDelay, 0, 240, DEF.nearDelay), ciM: Math.round(clean(d.ciM, 0, 500, DEF.ciM)), coM: Math.round(clean(d.coM, 0, 2000, DEF.coM)), coKmh: clean(d.coKmh, 3, 60, DEF.coKmh), coMin: clean(d.coMin, 0, 240, DEF.coMin), coBack: clean(d.coBack, 0, 480, DEF.coBack), idleOn: d.idleOn !== false, idleStop: clean(d.idleStop, 10, 240, DEF.idleStop), idleHub: clean(d.idleHub, 5, 240, DEF.idleHub), idleHubLeft: clean(d.idleHubLeft, 0, 480, DEF.idleHubLeft), idleLong: clean(d.idleLong, 10, 480, DEF.idleLong), idleHubM: clean(d.idleHubM, 50, 2000, DEF.idleHubM), idleTeam: d.idleTeam !== false, ciEarly: Math.round(clean(d.ciEarly, 0, 360, DEF.ciEarly)),
       start: d.start, end: Math.max(d.start + 60, d.end), lastBefore: clean(d.lastBefore, 0, 480, DEF.lastBefore), maxAge: Math.round(clean(d.maxAge, 0, 3650, DEF.maxAge)),
       blocked: d.blocked === true || d.blocked === 'intracity' ? d.blocked : false, prog: !!d.prog, bases: { ...d.bases }, names: ((this.own() ? c.names : d.names) || c.names || []).map(x => String(x == null ? '' : x).trim().slice(0, 40)),
       crew: (d.crew || []).map((x, q) => x && this.own() ? { ...x, gx: '', gxd: '', gxn: '', ...(({ gx, gxd, gxn }) => ({ gx: gx || '', gxd: gxd || '', gxn: gxn || '' }))((c.crew || [])[q] || {}) } : x).map(x => x ? { base: Math.max(0, Math.round(+x.base || 0)), start: isFinite(x.start) && x.start !== '' ? +x.start : undefined, end: isFinite(x.end) && x.end !== '' && x.end !== null ? +x.end : undefined, app: x.app || '', gx: x.gx || '', gxd: x.gxd || '', gxn: x.gxn || '' } : null),

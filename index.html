@@ -244,7 +244,7 @@
 <script type="text/x-dc" data-dc-script data-props="{&quot;sheetUrl&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;https://docs.google.com/spreadsheets/d/16_wxt9NtC61vaww_7HIW15PNrY6E-iPQDfBbllM-jg4/edit&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Data source&quot;},&quot;frtSla&quot;:{&quot;editor&quot;:&quot;range&quot;,&quot;default&quot;:5,&quot;min&quot;:1,&quot;max&quot;:30,&quot;step&quot;:1,&quot;unit&quot;:&quot; min&quot;,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Service levels&quot;},&quot;rtSla&quot;:{&quot;editor&quot;:&quot;range&quot;,&quot;default&quot;:2,&quot;min&quot;:1,&quot;max&quot;:15,&quot;step&quot;:1,&quot;unit&quot;:&quot; min&quot;,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Service levels&quot;},&quot;topN&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;default&quot;:12,&quot;min&quot;:5,&quot;max&quot;:40,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Display&quot;}}">
 // Version of this page (2026-12-15). Raise it together with "version" in version.json at every release: open pages
 // then show the update bell (see updPoll).
-const APP_V = '2026-12-17d';
+const APP_V = '2026-12-17e';
 class Component extends DCLogic {
   state = {
     view: 'overview', period: 'all', branch: 'all', navOpen: true, mapShowF: false,
@@ -316,7 +316,7 @@ class Component extends DCLogic {
     window.addEventListener('keydown', this.onUndoKey);
     document.addEventListener('fullscreenchange', this.onFsChange);
     try {
-      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-17a'), import('./gxcharts-v2.js?v=2026-12-01n')]);
+      const [D, C] = await Promise.all([import('./gxdata.js?v=2026-12-17e'), import('./gxcharts-v2.js?v=2026-12-01n')]);
       this.D = D; this.charts = C.makeCharts(React); this.PAL = C.PALETTE;
       D.setSheetUrl(this.props.sheetUrl);
       if (D.onCsvProgress) this.offCsv = D.onCsvProgress(ev => this.onCsvBatch(ev));
@@ -1625,7 +1625,7 @@ class Component extends DCLogic {
   ensureDispatch() {
     if (this.DSPS || this.dspLoading) return;
     this.dspLoading = true;
-    Promise.all([import('./gxdispatch.js?v=2026-12-17d'), import('./gxmap.js?v=2026-12-05b')]).then(([X, M]) => {
+    Promise.all([import('./gxdispatch.js?v=2026-12-17e'), import('./gxmap.js?v=2026-12-05b')]).then(([X, M]) => {
       this.GM = this.GM || M;
       const mk = type => {
         const d = X.createDispatch({ React, map: M, type, palette: Component.TEAM_PAL, onChange: () => this.setState(s => ({ dspTick: s.dspTick + 1 })) });
@@ -1639,7 +1639,7 @@ class Component extends DCLogic {
         // Download the board as Excel / CSV (gxexport.js).
         d.onExport = (kind, data) => import('./gxexport.js?v=2026-12-04a').then(X => X.download(kind, data)).catch(err => alert('Download failed: ' + ((err && err.message) || err)));
         // One shared plan for everyone, kept by the Apps Script proxy.
-        if (this.D && this.D.idsGet) d.api = { get: (t, since) => this.D.idsGet(t, since), post: b => this.D.idsPost(b), team: this.D.idsTeamPost ? b => this.D.idsTeamPost(b) : null, eta: b => this.D.etaPost ? this.D.etaPost(b) : Promise.resolve(null), sched: b => this.D.schedPost ? this.D.schedPost(b) : Promise.resolve(null), hist: (t, b, q) => this.D.idsHistGet(t, b, q), histPost: b => this.D.idsHistPost(b) };
+        if (this.D && this.D.idsGet) d.api = { get: (t, since) => this.D.idsGet(t, since), post: b => this.D.idsPost(b), team: this.D.idsTeamPost ? b => this.D.idsTeamPost(b) : null, idle: this.D.idsIdlePost ? b => this.D.idsIdlePost(b) : null, geo: this.D.geoPost ? pts => this.D.geoPost(pts) : null, eta: b => this.D.etaPost ? this.D.etaPost(b) : Promise.resolve(null), sched: b => this.D.schedPost ? this.D.schedPost(b) : Promise.resolve(null), hist: (t, b, q) => this.D.idsHistGet(t, b, q), histPost: b => this.D.idsHistPost(b) };
         d.user = (this.state.me && this.state.me.name) || '';
         return d;
       };

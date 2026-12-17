@@ -1,4 +1,4 @@
-/* VERSI: LIVE29 (2026-12-09) */
+/* VERSI: LIVE30 (2026-12-17) */
 /* CX Intelligence — users and roles for the Apps Script proxy.
  *
  * Add this file to the proxy project (Apps Script editor → + → Script, name it "roles").
@@ -10,7 +10,10 @@
  * requests keep using that key. Typing an access key still works as a backup sign-in.
  *
  * Roles: admin, dispatcher, viewer, and team ("FO Maintenance": views like a viewer, and on IDS changes only the team names and
- * the GX One technicians of the teams of today's or tomorrow's plan, through action "idsteam").
+ * the GX One technicians of the teams of today's or tomorrow's plan, through action "idsteam", and (LIVE30) closes technician
+ * alarms of today with the agent and the result of the call, through action "idsidle").
+ *
+ * LIVE30 (2026-12-17): action "geo" (geo.gs) answers kelurahan / kecamatan of WO locations for every signed-in user.
  *
  * Script properties used:
  *   GX_USERS     JSON list of users, written by the dashboard's Role management page. Do not edit by hand.
@@ -173,6 +176,10 @@ function gxDoPost_(e) {
   if (!user) return gxJson_({ error: 'UNAUTHORIZED' });
   // FO Maintenance: team names and technicians only.
   if (req.action === 'idsteam') return gxIdsTeamPost_(user, req);
+  // LIVE30: technician alarm answered by FO Maintenance (or a dispatcher); the alarm record alone is changed.
+  if (req.action === 'idsidle') return gxIdsIdlePost_(user, req);
+  // LIVE30: kelurahan / kecamatan of Plus Codes (geo.gs). Read-only for the plan, so viewers may ask too.
+  if (req.action === 'geo') return typeof gxGeoPost_ === 'function' ? gxGeoPost_(user, req) : gxJson_({ geo: { off: true } });
   // Viewers read the IDS board and tracking; they change nothing. FO Maintenance the same, apart from idsteam above.
   if ((user.role === 'viewer' || user.role === 'team') && (req.action === 'ids' || req.action === 'idshist' || req.action === 'track' || req.action === 'ai' || req.action === 'sched')) return gxJson_({ error: 'View only: this account cannot change the plan.' });
   // Live work orders: a screen that still plans from the CSV files (an old version, not reloaded) may not change the shared
@@ -447,6 +454,35 @@ function gxIdsTeamPost_(user, req) {
     st.revs[id] = (st.revs[id] || 0) + 1;
     const now = Date.now(), msg = String(req.msg || '').slice(0, 300) || (was + ': nama atau teknisi team diubah');
     st.log.unshift({ id: now.toString(36) + Math.random().toString(36).slice(2, 7), at: now, t: Utilities.formatDate(new Date(now), 'Asia/Makassar', 'dd MMM HH:mm'), msg: msg + ' (' + name + ')', by: user.name });
+    st.log = st.log.slice(0, GX_IDS_LOG);
+    st.rev = (st.rev || 0) + 1; st.at = now; st.by = user.name;
+    gxIdsSave_(type, st);
+    return gxJson_({ ids: st });
+  } finally { lock.releaseLock(); }
+}
+
+// POST { action: 'idsidle', type, k: '~idle:<day>:<team>:<type>:<t>', agent, reason, note?, msg? }: closes one technician
+// alarm of today (LIVE30). For FO Maintenance (role team); admins and dispatchers may use it too. Nothing else is touched.
+function gxIdsIdlePost_(user, req) {
+  const type = gxIdsType_(req.type);
+  if (user.role === 'viewer' || !gxIdsCanUse_(user, type)) return gxJson_({ error: 'View only: this account cannot close alarms.' });
+  const k = String(req.k || ''), agent = String(req.agent || '').replace(/\s+/g, ' ').trim().slice(0, 40), reason = String(req.reason || '').trim().slice(0, 80);
+  const today = Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyy-MM-dd');
+  if (k.indexOf('~idle:') !== 0 || !agent || !reason) return gxJson_({ error: 'Bad request' });
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const st = gxIdsLoad_(type, true); st.revs = st.revs || {}; st.meta = st.meta || {}; st.log = st.log || [];
+    const rec = st.meta[k], a = rec && rec.idle;
+    if (!a) return gxJson_({ error: 'Alarm ini sudah tidak ada. Muat ulang halaman.', ids: st });
+    if (a.day !== today) return gxJson_({ error: 'Alarm hari yang sudah lewat tidak bisa diubah.', ids: st });
+    if (st.cfg && st.cfg.idleTeam === false && user.role === 'team') return gxJson_({ error: 'Admin belum mengizinkan FO Maintenance menutup alarm teknisi.', ids: st });
+    if (a.ackAt) return gxJson_({ ids: st });                       // already answered on another screen
+    if (a.endAt) return gxJson_({ error: 'Alarm ini sudah selesai sendiri.', ids: st });
+    const now = Date.now();
+    a.agent = agent; a.reason = reason; a.note = String(req.note || '').trim().slice(0, 200) || null; a.by = user.name; a.ackAt = now;
+    const id = 'meta:' + k; st.revs[id] = (st.revs[id] || 0) + 1;
+    st.log.unshift({ id: now.toString(36) + Math.random().toString(36).slice(2, 7), at: now, t: Utilities.formatDate(new Date(now), 'Asia/Makassar', 'dd MMM HH:mm'), msg: String(req.msg || ('Alarm ' + (a.tn || '') + ' ditangani ' + agent + ': ' + reason)).slice(0, 300), by: user.name });
     st.log = st.log.slice(0, GX_IDS_LOG);
     st.rev = (st.rev || 0) + 1; st.at = now; st.by = user.name;
     gxIdsSave_(type, st);

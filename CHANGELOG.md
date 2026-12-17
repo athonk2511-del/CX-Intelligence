@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-12-17 e (IDS: alarm untuk FO Maintenance, check-in lebih awal, kelurahan dan kecamatan)
+
+### Added
+
+- Alarm teknisi untuk FO Maintenance (role team):
+  - Pop-up, bunyi dan running text alarm (berhenti lama, terlalu lama di hub, terlalu lama di lokasi) sekarang juga muncul di layar FO Maintenance.
+  - FO Maintenance bisa mengisi nama yang menghubungi dan hasil konfirmasi, lalu menutup alarm. Yang dikirim hanya catatan alarm itu (action baru `idsidle` di roles.gs LIVE30), bagian plan lain tidak tersentuh.
+  - Admin bisa mematikannya di Settings → Technician alarm → "Juga di layar FO Maintenance" (default menyala).
+  - Alarm tetap dimunculkan oleh layar dispatcher/admin yang sedang membuka IDS, karena layar itu yang membaca tracker.
+- Check-in lebih awal:
+  - Check-in (dan check-out) boleh diisi sebelum shift mulai, paling awal 180 menit sebelumnya. Waktu yang lebih awal lagi ditolak sebagai salah ketik.
+  - Batasnya bisa diubah admin di Settings → Early check-in (0 = tidak boleh sebelum shift).
+  - Baris WO menampilkan catatan "Check-in lebih awal: hh:mm, sebelum shift mulai hh:mm".
+  - Ketepatan kedatangan tetap tercatat: ETA WO pertama sudah dikunci sementara sebelum shift mulai dan mengikuti perubahan route, lalu menjadi final saat check-in atau saat shift mulai.
+- Nama tempat di lokasi WO:
+  - Baris Plus Code sekarang ditulis seperti Google Maps: `659P+VG Jimbaran, Kec. Kuta Selatan, Bali`. Tooltip menampilkan kelurahan/desa, kecamatan, kabupaten/kota dan provinsi.
+  - Nama diambil dari Google geocoder lewat proxy (file baru `apps-script/geo.gs`, action `geo`). Setiap lokasi ditanyakan sekali, lalu disimpan di Script Properties `GX_GEO_*` (maks 4.000 lokasi, sekitar 100 KB) dan di browser.
+  - Batas 900 pencarian baru per hari supaya aman di bawah kuota Google untuk akun gmail.com (1.000 per hari). Sebelum nama ditemukan, baris tetap memakai area pelanggan seperti sebelumnya.
+  - Download Excel/CSV mendapat kolom Kelurahan/Desa, Kecamatan dan Kabupaten/Kota.
+
+### Apps Script
+
+- roles.gs LIVE30 (action `idsidle` dan routing `geo`) dan file baru geo.gs. Jalankan `gxGeoTest` sekali untuk memberi izin Maps, lalu deploy versi baru.
+- gxdispatch.js dan gxdata.js, import `?v=2026-12-17e`. APP_V `2026-12-17e`.
+
 ## 2026-12-17 d (IDS: satu ETA untuk ketepatan, pilihan bahasa EN / ID)
 
 ### Changed

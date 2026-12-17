@@ -1,7 +1,17 @@
 {
-  "version": "2026-12-17d",
+  "version": "2026-12-17e",
   "note": "Daftar update untuk notifikasi di dashboard. Setiap rilis: tambahkan satu entri di paling atas 'updates', ubah 'version', dan ubah APP_V di index.html ke nilai yang sama.",
   "updates": [
+    {
+      "v": "2026-12-17e",
+      "date": "17 Des 2026",
+      "title": "Alarm teknisi untuk FO Maintenance, check-in lebih awal, nama kelurahan di lokasi",
+      "items": [
+        "Akun FO Maintenance sekarang ikut menerima pop-up dan bunyi alarm teknisi, lalu bisa mengisi hasil konfirmasi dan menutupnya.",
+        "Check-in bisa diisi sebelum jam shift mulai, paling awal 3 jam sebelumnya (bisa diubah admin di Settings).",
+        "Lokasi WO ditulis dengan Plus Code beserta kelurahan/desa dan kecamatan dari Google Maps, misalnya 659P+VG Jimbaran, Kec. Kuta Selatan, Bali."
+      ]
+    },
     {
       "v": "2026-12-17d",
       "date": "17 Des 2026",
