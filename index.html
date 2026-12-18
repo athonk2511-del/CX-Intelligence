@@ -244,7 +244,7 @@
 <script type="text/x-dc" data-dc-script data-props="{&quot;sheetUrl&quot;:{&quot;editor&quot;:&quot;text&quot;,&quot;default&quot;:&quot;https://docs.google.com/spreadsheets/d/16_wxt9NtC61vaww_7HIW15PNrY6E-iPQDfBbllM-jg4/edit&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Data source&quot;},&quot;frtSla&quot;:{&quot;editor&quot;:&quot;range&quot;,&quot;default&quot;:5,&quot;min&quot;:1,&quot;max&quot;:30,&quot;step&quot;:1,&quot;unit&quot;:&quot; min&quot;,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Service levels&quot;},&quot;rtSla&quot;:{&quot;editor&quot;:&quot;range&quot;,&quot;default&quot;:2,&quot;min&quot;:1,&quot;max&quot;:15,&quot;step&quot;:1,&quot;unit&quot;:&quot; min&quot;,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Service levels&quot;},&quot;topN&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;default&quot;:12,&quot;min&quot;:5,&quot;max&quot;:40,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Display&quot;}}">
 // Version of this page (2026-12-15). Raise it together with "version" in version.json at every release: open pages
 // then show the update bell (see updPoll).
-const APP_V = '2026-12-17e';
+const APP_V = '2026-12-18a';
 class Component extends DCLogic {
   state = {
     view: 'overview', period: 'all', branch: 'all', navOpen: true, mapShowF: false,
@@ -935,6 +935,18 @@ class Component extends DCLogic {
     return v;
   }
 
+  // 2026-12-18: while the map is being dragged or zoomed, redraws of the board (sync, tracker positions) wait until the
+  // map stops, so the map keeps moving smoothly. A move that never reports its end is released after 1.5 s.
+  mapMoving = busy => {
+    this._mapMoving = !!busy;
+    clearTimeout(this._moveT); this._moveT = null;
+    if (busy) { this._moveT = setTimeout(() => this.mapMoving(false), 1500); return; }
+    if (this._pendUi) { const p = this._pendUi; this._pendUi = null; this.setState(s => ({ dspTick: s.dspTick + (p.dsp ? 1 : 0), trkTick: p.trk ? Date.now() : s.trkTick })); }
+  };
+  uiTick(kind) {
+    if (this._mapMoving) { (this._pendUi || (this._pendUi = {}))[kind] = true; return; }
+    if (kind === 'trk') this.setState({ trkTick: Date.now() }); else this.setState(s => ({ dspTick: s.dspTick + 1 }));
+  }
   mapRef = el => {
     if (el === this.mapEl) return;
     if (this.mapApi) { this.mapApi.destroy(); this.mapApi = null; }
@@ -942,7 +954,7 @@ class Component extends DCLogic {
     const data = this.state.data.map;
     if (!el || !data) return;
     this._gSent = null;
-    import('./gxmap.js?v=2026-12-05b').then(M => { this.GM = M; return M.createMap(el, data, { detail: cid => this.D.loadCustomerDetail(cid) }); })
+    import('./gxmap.js?v=2026-12-18a').then(M => { this.GM = M; return M.createMap(el, data, { detail: cid => this.D.loadCustomerDetail(cid), onMove: this.mapMoving }); })
       .then(api => { if (this.mapEl !== el) { api.destroy(); return; } this.mapApi = api; this.routeFit = null; this._admFit = null; if (this.DSPS) Object.values(this.DSPS).forEach(d => { d._fitName = null; d._layer = null; }); this.syncMap(); this.syncGrid(); this.syncTrack(); this.syncAdmin(); this._planSent = undefined; this.syncPlan(); this.forceUpdate(); if (this._afterMap) { const f = this._afterMap; this._afterMap = null; setTimeout(f, 400); } })
       .catch(e => { el.textContent = e.message; });
   };
@@ -1625,10 +1637,10 @@ class Component extends DCLogic {
   ensureDispatch() {
     if (this.DSPS || this.dspLoading) return;
     this.dspLoading = true;
-    Promise.all([import('./gxdispatch.js?v=2026-12-17e'), import('./gxmap.js?v=2026-12-05b')]).then(([X, M]) => {
+    Promise.all([import('./gxdispatch.js?v=2026-12-18a'), import('./gxmap.js?v=2026-12-18a')]).then(([X, M]) => {
       this.GM = this.GM || M;
       const mk = type => {
-        const d = X.createDispatch({ React, map: M, type, palette: Component.TEAM_PAL, onChange: () => this.setState(s => ({ dspTick: s.dspTick + 1 })) });
+        const d = X.createDispatch({ React, map: M, type, palette: Component.TEAM_PAL, onChange: () => this.uiTick('dsp') });
         d.detail = cid => this.D.loadCustomerDetail(cid);   // customer lookup for "why is this WO not in IDS"
         if (this.D && this.D.gxTechNames) d.techSrc = () => this.D.gxTechNames();   // technicians for Teams & crew
         if (this.D && this.D.woLookup) d.lookup = q => this.D.woLookup(q);   // search in GX One
@@ -1850,10 +1862,10 @@ class Component extends DCLogic {
     if (this.track) { if (this.state.data.map) this.track.setMap(this.state.data.map); return; }
     if (this.trackLoading) return;
     this.trackLoading = true;
-    import('./gxtrack.js?v=2026-12-04a').then(TK => {
+    import('./gxtrack.js?v=2026-12-18a').then(TK => {
       const shared = !!(this.D && this.D.trackGet), admin = this.isAdmin();
       this.TK = TK; this.track = new TK.TrackStore(this.D, { wait: shared || !admin });
-      this.track.subscribe(() => this.setState({ trkTick: Date.now() }));
+      this.track.subscribe(() => this.uiTick('trk'));
       if (this.state.data.map) this.track.setMap(this.state.data.map); else this.track.start();
       // One Traccar connection for every screen: the settings an admin saved on the proxy. An admin whose browser already
       // has a live connection but the proxy has none yet publishes it once. Non-admins never see simulated technicians.

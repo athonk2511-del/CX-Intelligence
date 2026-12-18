@@ -1,4 +1,4 @@
-// VERSI: LIVE32 (2026-12-05)
+// VERSI: LIVE33 (2026-12-18)
 // GlobalXtreme BI — customer map on OpenStreetMap tiles (Leaflet).
 // Points are painted on one canvas per redraw, so ~100k accounts stay fast.
 const LV = '1.9.4';
@@ -79,7 +79,7 @@ function addBases(L, map) {
   const layers = {}, by = {};
   if (!map.getPane('gxLabels')) { const p = map.createPane('gxLabels'); p.style.zIndex = 250; p.style.pointerEvents = 'none'; }
   BASES.forEach(b => {
-    const t = L.tileLayer(b.url, b.o), l = b.labels ? L.layerGroup([t].concat(b.labels.map(u => L.tileLayer(u, { pane: 'gxLabels', maxZoom: 19, maxNativeZoom: 18 })))) : t;
+    const t = L.tileLayer(b.url, { updateWhenZooming: false, keepBuffer: 4, ...b.o }), l = b.labels ? L.layerGroup([t].concat(b.labels.map(u => L.tileLayer(u, { pane: 'gxLabels', maxZoom: 19, maxNativeZoom: 18 })))) : t;
     layers[b.name] = l; by[b.id] = l; l._gxId = b.id;
   });
   let pick = 'street'; try { pick = localStorage.getItem('gx.map.base') || 'street'; } catch (e) {}
@@ -91,6 +91,10 @@ export async function createMap(el, data, opts) {
   const L = await loadLeaflet();
   // The mouse wheel zooms at once again (2026-12-01): the IDS map now has its own view.
   const map = L.map(el, { zoomControl: true, worldCopyJump: false, minZoom: 4, scrollWheelZoom: true });
+  // 2026-12-18: IDS cells, routes and rings are painted on one canvas instead of hundreds of SVG elements (smoother zoom/pan).
+  const CV = L.canvas({ padding: 0.5, tolerance: 3 });
+  // Tell the page when the map moves, so it can wait with redrawing the board until the move ends.
+  if (opts && opts.onMove) { map.on('movestart zoomstart', () => opts.onMove(true)); map.on('moveend zoomend', () => opts.onMove(false)); }
   addBases(L, map);
   map.setView([-2.5, 117], 5);
   let F = { colorBy: 'status', status: [true, true, true], hide: {}, branch: -1, wd: [true, true, false], wdOnly: false, display: 'points', heatCat: 'all', heatR: 20, ptA: 1, heatA: 0.8, areaA: 1 };
@@ -474,8 +478,8 @@ export async function createMap(el, data, opts) {
       routeKey = k; routeLayer.clearLayers();
       if (!r || !r.points.length) return;
       const ll = r.points.map(p => [p.lat, p.lng]);
-      L.polyline(ll, { color: '#FFFFFF', weight: 6, opacity: 0.9, interactive: false }).addTo(routeLayer);
-      L.polyline(ll, { color: '#1F1F1D', weight: 3, opacity: 0.85, interactive: false }).addTo(routeLayer);
+      L.polyline(ll, { renderer: CV, color: '#FFFFFF', weight: 6, opacity: 0.9, interactive: false }).addTo(routeLayer);
+      L.polyline(ll, { renderer: CV, color: '#1F1F1D', weight: 3, opacity: 0.85, interactive: false }).addTo(routeLayer);
       r.wos.forEach((w, n) => {
         if (w.lat == null) return;
         L.circle([w.lat, w.lng], { radius: r.radius, color: r.colors[w.type] || '#1F1F1D', weight: 1, fillOpacity: 0.08, interactive: false }).addTo(routeLayer);
@@ -523,7 +527,7 @@ export async function createMap(el, data, opts) {
       const BS = p.bases || [p.base], all = BS.map(b => [b.lat, b.lng]);
       p.cells.forEach(c => {
         const q = c.key.split(','), b = cellBounds(+q[0], +q[1], p.size);
-        tagged(L.rectangle(b, { color: c.color, weight: 1.2, opacity: 0.9 * Math.min(1, (p.cellA ?? 0.36) * 2.5), fillColor: c.color, fillOpacity: p.cellA ?? 0.36 })
+        tagged(L.rectangle(b, { renderer: CV, color: c.color, weight: 1.2, opacity: 0.9 * Math.min(1, (p.cellA ?? 0.36) * 2.5), fillColor: c.color, fillOpacity: p.cellA ?? 0.36 })
           .bindTooltip(c.tip.map(esc).join('<br>'), { sticky: true, direction: 'top' }).addTo(planLayer), null);
         if (c.rank <= 40) tagged(L.marker([(b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2], { interactive: false, zIndexOffset: 400, icon: L.divIcon({ className: '', iconSize: [34, 16], iconAnchor: [17, 8],
           html: '<div style="text-align:center;font:600 10.5px \'IBM Plex Mono\',ui-monospace,monospace;color:#FFFFFF;background:' + c.color + ';border:1px solid #FFFFFF;border-radius:3px;line-height:14px">#' + c.rank + '</div>' }) }).addTo(planLayer), null);
@@ -531,8 +535,8 @@ export async function createMap(el, data, opts) {
       p.teams.forEach(t => {
         const ll = t.line;
         if (ll) {
-          tagged(L.polyline(ll, { color: '#FFFFFF', weight: 6, opacity: 0.85 * (p.routeA ?? 1), interactive: false }).addTo(planLayer), t.n);
-          tagged(L.polyline(ll, { color: t.color, weight: 3, opacity: 0.95 * (p.routeA ?? 1), interactive: false }).addTo(planLayer), t.n);
+          tagged(L.polyline(ll, { renderer: CV, color: '#FFFFFF', weight: 6, opacity: 0.85 * (p.routeA ?? 1), interactive: false }).addTo(planLayer), t.n);
+          tagged(L.polyline(ll, { renderer: CV, color: t.color, weight: 3, opacity: 0.95 * (p.routeA ?? 1), interactive: false }).addTo(planLayer), t.n);
         }
         t.pts.forEach((x, n) => {
           all.push([x.lat, x.lng]);
@@ -541,11 +545,11 @@ export async function createMap(el, data, opts) {
           tagged(mk, t.n);
         });
       });
-      p.next.forEach(x => { all.push([x.lat, x.lng]); tagged(L.circleMarker([x.lat, x.lng], { radius: 6, color: '#D9480F', weight: 2.5, fillColor: '#FFFFFF', fillOpacity: 1 }).bindTooltip(esc(x.title), { direction: 'top' }).addTo(planLayer), null); });
+      p.next.forEach(x => { all.push([x.lat, x.lng]); tagged(L.circleMarker([x.lat, x.lng], { renderer: CV, radius: 6, color: '#D9480F', weight: 2.5, fillColor: '#FFFFFF', fillOpacity: 1 }).bindTooltip(esc(x.title), { direction: 'top' }).addTo(planLayer), null); });
       // Mass outages: red warning marker ringed in the team colour, dashed circle = the area that checks the team in/out.
       (p.mass || []).forEach(o => {
         all.push([o.lat, o.lng]);
-        if (o.live && o.r > 0) tagged(L.circle([o.lat, o.lng], { radius: o.r, color: '#B42318', weight: 1.5, dashArray: '5 4', fillColor: '#B42318', fillOpacity: 0.08, interactive: false }).addTo(planLayer), o.team);
+        if (o.live && o.r > 0) tagged(L.circle([o.lat, o.lng], { renderer: CV, radius: o.r, color: '#B42318', weight: 1.5, dashArray: '5 4', fillColor: '#B42318', fillOpacity: 0.08, interactive: false }).addTo(planLayer), o.team);
         tagged(L.marker([o.lat, o.lng], { zIndexOffset: 900, icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15],
           html: '<div style="width:30px;height:30px;box-sizing:border-box;border-radius:50%;background:' + (o.live ? '#B42318' : '#9A9A95') + ';border:3px solid ' + o.color + ';box-shadow:0 0 0 2px #FFFFFF,0 1px 4px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;font:700 15px \'IBM Plex Sans\',system-ui,sans-serif;color:#FFFFFF;opacity:' + (o.live ? 1 : 0.7) + '">!</div>' }) })
           .bindTooltip(esc(o.title), { direction: 'top', offset: [0, -14] }).addTo(planLayer), o.team);

@@ -1086,6 +1086,7 @@ class Dispatch {
     if (!force && (!this.active || (typeof document !== 'undefined' && document.visibilityState === 'hidden'))) return;
     if (this._polling) return;
     this._polling = true;
+    const before = [sh.rev, sh.err, sh.on, sh.ready, sh.busy, sh.unsupported].join('|');
     this.api.get(this.type, sh.rev).then(ids => {
       if (!ids) { sh.unsupported = true; sh.ready = true; return; }
       const first = sh.rev === null;
@@ -1095,7 +1096,7 @@ class Dispatch {
       else { sh.lastOk = Date.now(); sh.err = null; }
       if (!sh.busy && this.hasUnsent()) this.shPush();
     }).catch(err => { sh.err = err.message || String(err); sh.ready = true; })
-      .finally(() => { this._polling = false; this.onChange(); });
+      .finally(() => { this._polling = false; if ([sh.rev, sh.err, sh.on, sh.ready, sh.busy, sh.unsupported].join('|') !== before || this.hasUnsent()) this.onChange(); });   // 2026-12-18: no full redraw for an unchanged plan
   }
   syncText() {
     const sh = this.sh;
@@ -3679,6 +3680,8 @@ class Dispatch {
   }
   geoFlush() {
     this._geoT = null; const Q = this._geoQ; if (!Q || !Q.size || this._geoBusy || !this.api || !this.api.geo) return;
+    // only the IDS on screen asks, and not while the tab is hidden (other screens fill the shared store on the proxy)
+    if (!this.active || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) { this._geoT = setTimeout(() => this.geoFlush(), 15000); return; }
     const pts = [...Q.values()].slice(0, 60); pts.forEach(p => Q.delete(p[0])); this._geoBusy = true;
     this.api.geo(pts).then(out => {
       const G = this.geoMap(), g = (out && out.geo) || {}; let n = 0;
@@ -3686,8 +3689,8 @@ class Dispatch {
       if (out && out.note && !out.more) pts.forEach(p => { if (g[p[0]] === undefined) (this._geoMiss || (this._geoMiss = new Set())).add(p[0]); });
       if (G.size > 5000) [...G.keys()].slice(0, G.size - 5000).forEach(k => G.delete(k));
       try { store.save('gx.geo.v1', Object.fromEntries(G)); } catch (e) {}
-      if (n) { this.ver++; this.onChange(); }
-      this._geoBusy = false; if (Q.size) this._geoT = setTimeout(() => this.geoFlush(), out && out.note ? 60000 : 2500);
+      if (n) this.onChange();
+      this._geoBusy = false; if (Q.size) this._geoT = setTimeout(() => this.geoFlush(), out && out.note ? 60000 : 6000);
     }).catch(() => { this._geoBusy = false; this._geoT = setTimeout(() => this.geoFlush(), 60000); });
   }
   geoText(g) { return g ? [g[0], g[1] ? 'Kec. ' + g[1] : '', g[3] || ''].filter(Boolean).join(', ') : ''; }
@@ -5373,7 +5376,7 @@ class Dispatch {
     // 2026-12-16: zoom to the routes only for a new branch or a new map. Before, every shared-plan sync (another
     // dispatcher's change, the screen's own save) cleared the layer and the map jumped back to the whole route view.
     const fit = this._fitName !== x.name; this._fitName = x.name;
-    this._layer = {
+    const L0 = {
       key: k, name: x.name, fit, size: cfg.gridKm * 1000, cellA: cfg.cellA ?? 0.36, routeA: cfg.routeA ?? 1,
       cells: this._cells.map(g => ({ key: g.key, color: g.band.color, rank: g.rank,
         tip: [this.M.cellLabel(g.key) + ' · priority #' + g.rank, fmtN(g.jobs.length) + ' WO' + (g.vip ? ' · ' + g.vip + ' VIP (worked first)' : ''),
@@ -5390,6 +5393,14 @@ class Dispatch {
           title: 'MASS OUTAGE · ' + this.tn(n) + (x.note ? ' · ' + x.note : '') + ' · ' + hm(f.at) + '–' + hm(f.end) + ' · ' + st };
       })).flat(),
     };
+    // 2026-12-18: the map is rebuilt only when what it shows changed. Before, every sync, every route answer and every
+    // place-name answer cleared and redrew all cells, routes and WO pins, which made the map stutter while zooming or panning.
+    const lid = this._lineId || (this._lineId = new WeakMap()); let ln = this._lineN || 0;
+    const sig = JSON.stringify([L0.name, L0.size, L0.cellA, L0.routeA, L0.cells, L0.bases, L0.teams.map(t => [t.n, t.color, t.label, t.line ? (lid.get(t.line) || (lid.set(t.line, ++ln), ln)) : 0, t.pts]), L0.next, L0.mass]);
+    this._lineN = ln;
+    const prev = this._layerPrev;
+    if (!fit && prev && prev.sig === sig && prev.name === x.name) { prev.key = k; this._layer = prev; return prev; }
+    L0.sig = sig; this._layer = this._layerPrev = L0;
     return this._layer;
   }
 }

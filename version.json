@@ -1,7 +1,17 @@
 {
-  "version": "2026-12-17e",
+  "version": "2026-12-18a",
   "note": "Daftar update untuk notifikasi di dashboard. Setiap rilis: tambahkan satu entri di paling atas 'updates', ubah 'version', dan ubah APP_V di index.html ke nilai yang sama.",
   "updates": [
+    {
+      "v": "2026-12-18a",
+      "date": "18 Des 2026",
+      "title": "Peta IDS lebih ringan",
+      "items": [
+        "Peta tidak lagi digambar ulang setiap kali data sinkron. Peta hanya digambar ulang kalau isinya benar-benar berubah.",
+        "Grid, route, dan lingkaran di peta digambar di satu canvas, sehingga zoom dan geser lebih lancar.",
+        "Board tidak digambar ulang selama peta sedang digeser atau di-zoom. Posisi tracker memperbarui layar paling sering setiap 2 detik."
+      ]
+    },
     {
       "v": "2026-12-17e",
       "date": "17 Des 2026",

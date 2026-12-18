@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-18 a (IDS: peta dan layar lebih ringan)
+
+### Fixed
+
+- Sebelumnya semua grid, route dan pin WO di peta dihapus lalu dibuat ulang setiap kali ada perubahan kecil, misalnya sinkronisasi plan dari layar lain, jawaban route OSRM, atau jawaban nama kelurahan. Sekarang `layer()` membandingkan isinya dulu. Peta hanya digambar ulang kalau isinya benar-benar berubah.
+- Grid, route, lingkaran H+1, dan area gamas sekarang digambar di satu canvas Leaflet. Sebelumnya setiap elemen menjadi satu elemen SVG sendiri.
+- Tile peta tidak lagi dimuat ulang di tengah animasi zoom (`updateWhenZooming: false`, `keepBuffer: 4`).
+- Board tidak digambar ulang selama peta sedang digeser atau di-zoom (`mapMoving`/`uiTick` di index.html). Perubahan yang masuk selama itu digambar sekali setelah peta berhenti.
+- gxtrack.js: posisi dari socket Traccar memicu gambar ulang layar paling sering sekali setiap 2 detik. Sebelumnya layar digambar ulang untuk setiap pesan posisi.
+- Poll plan setiap 10 detik tidak lagi menggambar ulang layar kalau plan tidak berubah.
+- Pencarian nama kelurahan:
+  - Jedanya sekarang 6 detik per batch, sebelumnya 2,5 detik.
+  - Hanya berjalan di layar IDS yang aktif dan sedang dilihat.
+  - Tidak lagi memicu gambar ulang peta.
+- gxmap.js LIVE33 dan gxtrack.js, import `?v=2026-12-18a`. gxdispatch.js `?v=2026-12-18a`. APP_V `2026-12-18a`.
+
 ## 2026-12-17 e (IDS: alarm untuk FO Maintenance, check-in lebih awal, kelurahan dan kecamatan)
 
 ### Added

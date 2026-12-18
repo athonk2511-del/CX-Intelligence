@@ -154,7 +154,12 @@ export class TrackStore {
     this.cache = new Map(); this.pending = new Set(); this.map = null; this.rawDev = new Map(); this.rawPos = new Map();
   }
   subscribe(f) { this.subs.add(f); return () => this.subs.delete(f); }
-  emit() { this.subs.forEach(f => f()); }
+  // 2026-12-18: positions from the live socket arrive many times a second; the page is redrawn at most every 2 s.
+  emit() {
+    const now = Date.now(), gap = 2000 - (now - (this._emitAt || 0));
+    if (gap <= 0) { this._emitAt = now; clearTimeout(this._emitT); this._emitT = null; this.subs.forEach(f => f()); return; }
+    if (!this._emitT) this._emitT = setTimeout(() => { this._emitT = null; this._emitAt = Date.now(); this.subs.forEach(f => f()); }, gap);
+  }
   setMap(m) { if (!m || this.map === m) return; this.map = m; this.cidIdx = null; if (this.cfg.mode === 'demo' || !this.started) this.restart(); }
   saveConfig(c) { if (this.cfg.mode === 'gxone') return; this.cfg = { ...DEFAULTS, ...c }; localStorage.setItem(KEY, JSON.stringify(this.cfg)); this.restart(); }
   restart() { this.stop(); this.cache.clear(); this.devices = []; this.start(); }
